@@ -20,6 +20,7 @@ LINHAS = 1500         # linhas de terminal guardadas por rodada
 HISTORICO = 60        # rodadas guardadas para a lista do dia
 SEM_SINAL = 180       # segundos de silêncio até avisar, se a rodada não disser outro valor
 
+JANELA_DO_RITMO = 30   # segundos: o ritmo mostrado é o dos últimos 30 s, enquanto a rodada anda
 DIRETA_RECENTE = 1800  # a rodada direta do motor sai da faixa dele depois de 30 minutos parada
 
 ROTULOS = {"rodando": "rodando", "concluido": "concluído", "parcial": "concluído com pendências",
@@ -57,6 +58,7 @@ class Rodada:
     contadores: dict = field(default_factory=dict)
     config: dict = field(default_factory=dict)
     canais: dict = field(default_factory=dict)   # canal (a sessão) -> o que ele faz agora
+    acumulados: deque = field(default_factory=lambda: deque(maxlen=4000))   # (hora, {nome: total})
     linhas: deque = field(default_factory=lambda: deque(maxlen=LINHAS))
     erros_vistos: int = 0
     primeiro_ponto: tuple[datetime, float] | None = None   # (hora, feitos) do primeiro andamento
@@ -82,6 +84,9 @@ class Rodada:
             if self.primeiro_ponto is None or ev.get("etapa") != self.etapa_do_ponto:
                 self.primeiro_ponto, self.etapa_do_ponto = ponto, ev.get("etapa")
             self.ultimo_ponto = ponto
+        if isinstance(ev.get("acumulados"), dict):
+            self.acumulados.append((quando, {str(k): float(v) for k, v in ev["acumulados"].items()
+                                             if isinstance(v, (int, float))}))
         texto = str(ev.get("texto") or "").rstrip()
         if ev.get("canal") is not None and texto:
             self.canais[str(ev["canal"])] = {"canal": str(ev["canal"]), "hora": f"{quando:%H:%M:%S}", "texto": texto}
@@ -117,6 +122,31 @@ class Rodada:
         (t0, f0), (t1, f1) = self.primeiro_ponto, self.ultimo_ponto
         tempo = (t1 - t0).total_seconds()
         return (f1 - f0) / tempo if tempo > 0 and f1 > f0 else None
+
+    def ritmos(self, agora: datetime, rodando: bool) -> list[dict]:
+        """O ritmo de cada total acumulado: nos últimos segundos, se a rodada anda; a média
+        da rodada, se já parou. [{"rotulo": "documentos/s", "valor": "12,3"}]"""
+        if len(self.acumulados) < 2:
+            return []
+        fim_t, fim = self.acumulados[-1]
+        if rodando:
+            # Se ninguém avisou nada nos últimos segundos, o ritmo de agora é zero, e não o de antes.
+            fim_t = max(fim_t, agora)
+            inicio_t, inicio = next(((t, v) for t, v in self.acumulados
+                                     if (fim_t - t).total_seconds() <= JANELA_DO_RITMO), self.acumulados[-1])
+            if (fim_t - inicio_t).total_seconds() < 5:   # janela curta demais: usa o que houver antes
+                inicio_t, inicio = self.acumulados[max(0, len(self.acumulados) - 200)]
+        else:
+            inicio_t, inicio = self.acumulados[0]
+        tempo = (fim_t - inicio_t).total_seconds()
+        if tempo <= 0:
+            return []
+        saida = []
+        for nome, total in fim.items():
+            por_s = max(0.0, total - inicio.get(nome, 0.0)) / tempo
+            valor = f"{por_s:.1f}" if por_s < 100 else f"{por_s:.0f}"
+            saida.append({"rotulo": f"{nome}/s", "valor": valor.replace(".", ",")})
+        return saida
 
     def retrato(self, agora: datetime) -> dict:
         c, status = self.campos, self.status(agora)
@@ -164,6 +194,7 @@ class Rodada:
             "inicio": f"{self.inicio:%H:%M}", "ultimo": f"{self.ultimo:%H:%M:%S}",
             "etapas": etapas, "contadores": {str(k): milhar(v) for k, v in self.contadores.items()},
             "destino": c.get("destino"), "linhas": list(self.linhas),
+            "ritmos": self.ritmos(agora, status == "rodando"),
             # Uma linha por sessão, só enquanto a rodada anda: depois, o que vale é o resultado.
             "sessoes": (sorted(self.canais.values(), key=lambda s: (len(s["canal"]), s["canal"]))
                         if status == "rodando" else []),
@@ -171,7 +202,7 @@ class Rodada:
 
 
 _SEM_RODADA = {"status": "parado", "status_texto": "parado", "tarefa": "", "linhas": [], "etapas": [],
-               "contadores": {}, "sessoes": []}
+               "contadores": {}, "sessoes": [], "ritmos": []}
 
 
 class Estado:
@@ -243,7 +274,7 @@ class Estado:
         return {"nome": self._nome(r.projeto), "status": ret["status"], "status_texto": ret["status_texto"],
                 "contadores": ret["contadores"], "erros": sum(s.retrato(agora)["erros"] for s in suas),
                 "itens": self._itens(r.projeto, r), "andamento": andamento, "linhas": linhas,
-                "sessoes": ret["sessoes"]}
+                "sessoes": ret["sessoes"], "ritmos": ret["ritmos"]}
 
     def retrato(self, agora: datetime | None = None) -> dict:
         agora = agora or datetime.now()
@@ -266,6 +297,7 @@ class Estado:
                         cartao["linhas"] = juntas[-LINHAS:]
                         cartao["erros"] = (cartao["erros"] or 0) + cartao["motor"]["erros"]
                         cartao["sessoes"] = cartao["sessoes"] or cartao["motor"]["sessoes"]
+                        cartao["ritmos"] = cartao["ritmos"] or cartao["motor"]["ritmos"]
                 else:
                     cartao.update(_SEM_RODADA, motor=None)
                 cartoes.append(cartao)
@@ -331,6 +363,8 @@ def _rodada_em_texto(c: dict, linhas: int) -> list[str]:
             partes.append(f"{c['pct']}%")
         partes += [x for x in (c.get("velocidade"), f"faltam {c['falta']}" if c.get("falta") else None) if x]
         saida.append("   andamento: " + " · ".join(partes))
+    if c.get("ritmos"):
+        saida.append("   ritmo: " + " · ".join(f"{r['valor']} {r['rotulo']}" for r in c["ritmos"]))
     if c.get("rodada"):
         saida.append(f"   tempo: {c['tempo']} · erros: {c['erros']} · último sinal: {c['ultimo']}")
     if c.get("etapas"):

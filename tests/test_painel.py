@@ -156,6 +156,20 @@ def test_motor_nao_ganha_cartao_e_o_trabalho_aparece_no_agente():
     assert "-- MOTOR Omnius" in texto and "motor: Omnius" in texto and "(diferente do geral)" in texto
 
 
+def test_ritmo_pelos_ultimos_segundos_e_media_no_fim():
+    base = [ev(0, "começou", estado="inicio", acumulados={"documentos": 0, "MB": 0})]
+    # 1 documento/s no primeiro minuto, depois 10/s nos últimos 20 s
+    andando = base + [ev(60, "a", acumulados={"documentos": 60, "MB": 6}), ev(80, "b", acumulados={"documentos": 260, "MB": 46})]
+    c = estado_de(andando, T0 + timedelta(seconds=80))["projetos"][0]
+    assert c["ritmos"] == [{"rotulo": "documentos/s", "valor": "10,0"}, {"rotulo": "MB/s", "valor": "2,0"}]
+    # ninguém avisou nada há 40 s: o ritmo de agora é zero
+    assert estado_de(andando, T0 + timedelta(seconds=120))["projetos"][0]["ritmos"][0]["valor"] == "0,0"
+    # terminada, vale a média da rodada: 260 documentos em 80 s
+    fim = estado_de(andando + [ev(80, "fim", estado="fim")], T0 + timedelta(hours=1))["projetos"][0]
+    assert fim["ritmos"][0] == {"rotulo": "documentos/s", "valor": "3,2"}
+    assert "ritmo: 3,2 documentos/s" in em_texto(estado_de(andando + [ev(80, "fim", estado="fim")], T0 + timedelta(hours=1)))
+
+
 def test_linha_de_andamento_cabe_numa_linha_e_o_diario_herda_o_chamador(tmp_path, monkeypatch):
     from corrin.diario import linha_de_andamento
     linha = linha_de_andamento("10:00:00", "página 12 de 20", 1200, 2000, largura=60)

@@ -73,6 +73,9 @@
   .medidas small { display: block; color: var(--apagado); font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; }
   .medidas b { font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
   .medidas .tem-erro b { color: var(--vermelho); }
+  .ritmos { display: none; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: .5rem; margin-top: .7rem; }
+  .ritmos small { display: block; color: var(--apagado); font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; }
+  .ritmos b { font-size: 1.25rem; font-weight: 600; color: var(--especiaria); font-variant-numeric: tabular-nums; }
   .etapas { list-style: none; margin: .9rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: .3rem .9rem; font-size: .88rem; }
   .etapas li { color: var(--apagado); }
   .etapas li::before { content: "· "; }
@@ -161,6 +164,7 @@
       <div><small>Faltam</small><b data-c="falta">-</b></div>
       <div data-c="erros-caixa"><small>Erros</small><b data-c="erros">0</b></div>
     </div>
+    <div class="ritmos" data-c="ritmos"></div>
     <ul class="etapas" data-c="etapas"></ul>
     <div class="contadores" data-c="contadores"></div>
     <div class="motor-linha" data-c="motor"></div>
@@ -213,6 +217,15 @@
       f.barra.style.width = (p.pct != null ? Math.min(100, p.pct) : 0) + "%";
     }
     texto(f.velocidade, p.velocidade || "-"); texto(f.tempo, p.tempo || "-"); texto(f.falta, p.falta || "-");
+    // Ritmo dos totais que a rodada informa (documentos/s, MB/s): só troca os números.
+    const ritmos = p.ritmos || [];
+    f.ritmos.style.display = ritmos.length ? "grid" : "none";
+    while (f.ritmos.childElementCount > ritmos.length) f.ritmos.lastChild.remove();
+    ritmos.forEach((r, i) => {
+      let caixa = f.ritmos.children[i];
+      if (!caixa) { caixa = document.createElement("div"); caixa.append(document.createElement("small"), document.createElement("b")); f.ritmos.appendChild(caixa); }
+      texto(caixa.firstChild, r.rotulo); texto(caixa.lastChild, r.valor);
+    });
     texto(f.erros, p.erros || 0); f["erros-caixa"].classList.toggle("tem-erro", (p.erros || 0) > 0);
 
     const etapas = (p.etapas || []).map((e) => e.situacao + "|" + e.nome).join("\n");
