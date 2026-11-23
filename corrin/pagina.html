@@ -98,6 +98,10 @@
   .uso .itens span.difere { background: var(--ambar-fundo); color: var(--ambar); font-weight: 600; }
   .direta { margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--borda); font-size: .9rem; }
   .vazio-suave { color: var(--apagado); font-size: .88rem; }
+  .sessoes { display: none; margin-top: .6rem; padding: .5rem .7rem; border-radius: 8px; background: var(--fosso);
+             color: #d8d0c4; font-size: .78rem; line-height: 1.55; }
+  .sessoes div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sessoes .hora { color: #7d7268; }
   .destino { display: none; margin-top: .7rem; font-size: .78rem; color: var(--apagado); overflow-wrap: anywhere; }
   .terminal-titulo { display: flex; justify-content: space-between; margin: 1rem 0 .3rem; font-size: .75rem;
                      color: var(--apagado); letter-spacing: .06em; text-transform: uppercase; }
@@ -160,6 +164,7 @@
     <ul class="etapas" data-c="etapas"></ul>
     <div class="contadores" data-c="contadores"></div>
     <div class="motor-linha" data-c="motor"></div>
+    <div class="sessoes mono" data-c="sessoes" aria-label="O que cada sessão faz agora"></div>
     <div class="destino mono" data-c="destino"></div>
     <div class="terminal-titulo"><span>Terminal · só leitura</span><span data-c="ultimo"></span></div>
     <div class="terminal mono" data-c="terminal" tabindex="0" aria-label="Saída do programa, só leitura"></div>
@@ -233,6 +238,16 @@
       f.motor.dataset.v = motorTexto; f.motor.replaceChildren();
       if (m) { const b = document.createElement("b"); b.textContent = "Motor "; f.motor.append(b, motorTexto); }
     }
+    // Uma linha fixa por sessão: cada uma só troca o próprio texto.
+    const sessoes = p.sessoes || [];
+    f.sessoes.style.display = sessoes.length ? "block" : "none";
+    while (f.sessoes.childElementCount > sessoes.length) f.sessoes.lastChild.remove();
+    sessoes.forEach((s, i) => {
+      let linha = f.sessoes.children[i];
+      if (!linha) { linha = document.createElement("div"); linha.append(document.createElement("span"), ""); linha.firstChild.className = "hora"; f.sessoes.appendChild(linha); }
+      texto(linha.firstChild, s.hora + " "); if (linha.lastChild.textContent !== s.texto) linha.lastChild.textContent = s.texto;
+      linha.title = s.texto;
+    });
     f.destino.style.display = p.destino ? "block" : "none";
     texto(f.destino, p.destino ? "Salvando em " + p.destino : "");
     texto(f.ultimo, p.ultimo ? "último sinal " + p.ultimo : "");

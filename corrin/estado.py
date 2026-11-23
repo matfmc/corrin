@@ -56,6 +56,7 @@ class Rodada:
     campos: dict = field(default_factory=dict)
     contadores: dict = field(default_factory=dict)
     config: dict = field(default_factory=dict)
+    canais: dict = field(default_factory=dict)   # canal (a sessão) -> o que ele faz agora
     linhas: deque = field(default_factory=lambda: deque(maxlen=LINHAS))
     erros_vistos: int = 0
     primeiro_ponto: tuple[datetime, float] | None = None   # (hora, feitos) do primeiro andamento
@@ -82,6 +83,8 @@ class Rodada:
                 self.primeiro_ponto, self.etapa_do_ponto = ponto, ev.get("etapa")
             self.ultimo_ponto = ponto
         texto = str(ev.get("texto") or "").rstrip()
+        if ev.get("canal") is not None and texto:
+            self.canais[str(ev["canal"])] = {"canal": str(ev["canal"]), "hora": f"{quando:%H:%M:%S}", "texto": texto}
         # `eco_do_motor`: o agente só repetiu o que o motor já contou; valem os números, não a linha.
         if texto and not ev.get("eco_do_motor") and not ev.get("sem_linha"):
             self.linhas.append({"seq": seq, "hora": f"{quando:%H:%M:%S}", "texto": texto, "nivel": nivel,
@@ -161,11 +164,14 @@ class Rodada:
             "inicio": f"{self.inicio:%H:%M}", "ultimo": f"{self.ultimo:%H:%M:%S}",
             "etapas": etapas, "contadores": {str(k): milhar(v) for k, v in self.contadores.items()},
             "destino": c.get("destino"), "linhas": list(self.linhas),
+            # Uma linha por sessão, só enquanto a rodada anda: depois, o que vale é o resultado.
+            "sessoes": (sorted(self.canais.values(), key=lambda s: (len(s["canal"]), s["canal"]))
+                        if status == "rodando" else []),
         }
 
 
 _SEM_RODADA = {"status": "parado", "status_texto": "parado", "tarefa": "", "linhas": [], "etapas": [],
-               "contadores": {}}
+               "contadores": {}, "sessoes": []}
 
 
 class Estado:
@@ -236,7 +242,8 @@ class Estado:
         linhas = [{**l, "origem": self._nome(r.projeto)} for s in suas for l in s.linhas]
         return {"nome": self._nome(r.projeto), "status": ret["status"], "status_texto": ret["status_texto"],
                 "contadores": ret["contadores"], "erros": sum(s.retrato(agora)["erros"] for s in suas),
-                "itens": self._itens(r.projeto, r), "andamento": andamento, "linhas": linhas}
+                "itens": self._itens(r.projeto, r), "andamento": andamento, "linhas": linhas,
+                "sessoes": ret["sessoes"]}
 
     def retrato(self, agora: datetime | None = None) -> dict:
         agora = agora or datetime.now()
@@ -258,6 +265,7 @@ class Estado:
                         juntas = sorted(cartao["linhas"] + cartao["motor"].pop("linhas"), key=lambda l: l["seq"])
                         cartao["linhas"] = juntas[-LINHAS:]
                         cartao["erros"] = (cartao["erros"] or 0) + cartao["motor"]["erros"]
+                        cartao["sessoes"] = cartao["sessoes"] or cartao["motor"]["sessoes"]
                 else:
                     cartao.update(_SEM_RODADA, motor=None)
                 cartoes.append(cartao)
@@ -336,6 +344,8 @@ def _rodada_em_texto(c: dict, linhas: int) -> list[str]:
                   + [f"{i['rotulo']}: {i['valor']}" for i in m["itens"]])
         saida.append(f"   motor: {m['nome']} · {m['status_texto']}" + (" · nesta chamada" if m["contadores"] else "")
                      + ("".join(" · " + x for x in extras)))
+    for s in c.get("sessoes") or []:
+        saida.append(f"   > {s['hora']} {s['texto']}")
     if c.get("destino"):
         saida.append(f"   salvando em: {c['destino']}")
     for l in c.get("linhas", [])[-linhas:]:
