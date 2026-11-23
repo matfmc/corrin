@@ -47,7 +47,10 @@ curl.exe -s http://127.0.0.1:8765/estado.txt
 Há dois tipos de projeto. O **agente** (Agamemnon, Patroclos) tem um trabalho a fazer e ganha
 um cartão. O **motor** (Omnius) navega no SEI a serviço dos agentes: não ganha cartão de
 andamento, para a mesma rodada não aparecer duas vezes. O que ele faz para um agente aparece
-dentro do cartão desse agente, numa linha "Motor" (situação, requisições, caixa).
+dentro do cartão desse agente: uma linha "Motor" (situação, requisições, erros, caixa), as
+linhas do motor no terminal do agente, marcadas com o nome dele, e o andamento do motor
+enquanto o agente só espera. A janela de comando é curta de propósito; o painel é onde fica
+o máximo de informação (até 1.500 linhas por rodada).
 
 Cada agente tem um cartão com a situação (rodando, concluído, parou com erro, sem sinal,
 parado), a tarefa em palavras simples, a caixa do SEI em uso (em destaque quando não é a

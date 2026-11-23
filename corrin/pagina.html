@@ -105,6 +105,7 @@
               overflow-y: auto; font-size: .8rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
               scrollbar-color: #5a5048 transparent; }
   .terminal .hora { color: #7d7268; }
+  .terminal .origem { color: #c98a4b; }
   .terminal .ok { color: #7fd08f; } .terminal .aviso { color: #e6b445; } .terminal .erro { color: #f08077; }
   .terminal .vazio { color: #7d7268; }
   h2 { font-size: .8rem; font-weight: 600; color: var(--apagado); letter-spacing: .08em; text-transform: uppercase; margin: 1.75rem 0 .5rem; }
@@ -173,7 +174,7 @@
 
   function criar(projeto) {
     const no = $("molde").content.firstElementChild.cloneNode(true);
-    const c = { no, rodada: null, seq: 0, campo: {}, grudado: true };
+    const c = { no, rodada: null, seq: 0, campo: {}, grudado: true, vistas: new Set() };
     no.querySelectorAll("[data-c]").forEach((el) => { c.campo[el.dataset.c] = el; });
     // O terminal acompanha o fim da saída, a não ser que alguém tenha rolado para cima para ler.
     const t = c.campo.terminal;
@@ -224,6 +225,7 @@
     }
     const m = p.motor;
     const motorTexto = m ? [m.nome, m.status_texto].concat(Object.entries(m.contadores || {}).map(([k, v]) => k + ": " + v),
+      m.erros ? ["erros: " + m.erros] : [],
       (m.itens || []).map((i) => i.rotulo + ": " + i.valor)).join(" · ") : "";
     f.motor.style.display = m ? "block" : "none";
     if (f.motor.dataset.v !== motorTexto) {
@@ -235,8 +237,12 @@
     texto(f.ultimo, p.ultimo ? "último sinal " + p.ultimo : "");
 
     const t = f.terminal;
-    if (c.rodada !== (p.rodada || null)) { c.rodada = p.rodada || null; c.seq = 0; t.replaceChildren(); }
-    const novas = (p.linhas || []).filter((l) => l.seq > c.seq);
+    if (c.rodada !== (p.rodada || null)) { c.rodada = p.rodada || null; c.seq = 0; c.vistas.clear(); t.replaceChildren(); }
+    // As linhas do motor podem chegar com numeração menor que a última do agente: redesenha se a lista mudou no meio.
+    const chaveLinhas = (p.linhas || []).length ? p.linhas[0].seq + "-" + p.linhas.length : "";
+    if ((p.linhas || []).some((l) => l.seq < c.seq && !c.vistas.has(l.seq))) { c.seq = 0; c.vistas.clear(); t.replaceChildren(); }
+    const novas = (p.linhas || []).filter((l) => !c.vistas.has(l.seq));
+    novas.forEach((l) => c.vistas.add(l.seq));
     if (!p.linhas || !p.linhas.length) {
       if (!t.firstChild) { const v = document.createElement("div"); v.className = "vazio"; v.textContent = "sem saída para mostrar"; t.appendChild(v); }
     } else if (novas.length) {
@@ -245,9 +251,11 @@
       novas.forEach((l) => {
         const linha = document.createElement("div"), hora = document.createElement("span");
         hora.className = "hora"; hora.textContent = l.hora + " ";
-        linha.className = l.nivel; linha.append(hora, l.texto); t.appendChild(linha); c.seq = l.seq;
+        linha.className = l.nivel; linha.appendChild(hora);
+        if (l.origem) { const o = document.createElement("span"); o.className = "origem"; o.textContent = l.origem + " › "; linha.appendChild(o); }
+        linha.append(l.texto); t.appendChild(linha); c.seq = l.seq;
       });
-      while (t.childElementCount > 300) t.firstChild.remove();
+      while (t.childElementCount > 1500) t.firstChild.remove();
       if (noFim) { t.scrollTop = t.scrollHeight; c.grudado = true; }
     }
   }

@@ -16,7 +16,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 
-LINHAS = 300          # linhas de terminal guardadas por rodada
+LINHAS = 1500         # linhas de terminal guardadas por rodada
 HISTORICO = 60        # rodadas guardadas para a lista do dia
 SEM_SINAL = 180       # segundos de silêncio até avisar, se a rodada não disser outro valor
 
@@ -77,8 +77,10 @@ class Rodada:
             self.primeiro_ponto = self.primeiro_ponto or ponto
             self.ultimo_ponto = ponto
         texto = str(ev.get("texto") or "").rstrip()
-        if texto:
-            self.linhas.append({"seq": seq, "hora": f"{quando:%H:%M:%S}", "texto": texto, "nivel": nivel})
+        # `eco_do_motor`: o agente só repetiu o que o motor já contou; valem os números, não a linha.
+        if texto and not ev.get("eco_do_motor"):
+            self.linhas.append({"seq": seq, "hora": f"{quando:%H:%M:%S}", "texto": texto, "nivel": nivel,
+                                "origem": ""})
 
     # -- leitura ---------------------------------------------------------------
 
@@ -218,8 +220,12 @@ class Estado:
             return None
         r = max(suas, key=lambda r: r.ultimo)
         ret = r.retrato(agora)
+        andamento = {k: ret[k] for k in ("feitos", "total", "feitos_texto", "total_texto", "pct", "velocidade",
+                                         "falta", "unidade")}
+        linhas = [{**l, "origem": self._nome(r.projeto)} for s in suas for l in s.linhas]
         return {"nome": self._nome(r.projeto), "status": ret["status"], "status_texto": ret["status_texto"],
-                "contadores": ret["contadores"], "erros": ret["erros"], "itens": self._itens(r.projeto, r)}
+                "contadores": ret["contadores"], "erros": sum(s.retrato(agora)["erros"] for s in suas),
+                "itens": self._itens(r.projeto, r), "andamento": andamento, "linhas": linhas}
 
     def retrato(self, agora: datetime | None = None) -> dict:
         agora = agora or datetime.now()
@@ -232,6 +238,15 @@ class Estado:
                     ultima = max(suas, key=lambda r: r.ultimo)
                     cartao.update(ultima.retrato(agora))
                     cartao["motor"] = self._motor_do_cartao(chave, ultima.id, agora)
+                    # Enquanto o agente só espera o motor, o andamento que vale é o do motor.
+                    if cartao["feitos"] is None and cartao["motor"] and cartao["motor"]["andamento"]["feitos"] is not None:
+                        cartao.update(cartao["motor"]["andamento"])
+                    if cartao["motor"]:
+                        # O terminal do agente mostra tudo: as linhas dele e as do motor, na ordem em
+                        # que aconteceram. Os erros do motor contam como erros da rodada.
+                        juntas = sorted(cartao["linhas"] + cartao["motor"].pop("linhas"), key=lambda l: l["seq"])
+                        cartao["linhas"] = juntas[-LINHAS:]
+                        cartao["erros"] = (cartao["erros"] or 0) + cartao["motor"]["erros"]
                 else:
                     cartao.update(_SEM_RODADA, motor=None)
                 cartoes.append(cartao)
@@ -295,12 +310,14 @@ def _rodada_em_texto(c: dict, linhas: int) -> list[str]:
         saida.append("   contadores: " + " · ".join(f"{k}: {v}" for k, v in c["contadores"].items()))
     m = c.get("motor")
     if m:
-        extras = [f"{k}: {v}" for k, v in m["contadores"].items()] + [f"{i['rotulo']}: {i['valor']}" for i in m["itens"]]
+        extras = ([f"{k}: {v}" for k, v in m["contadores"].items()] + ([f"erros: {m['erros']}"] if m["erros"] else [])
+                  + [f"{i['rotulo']}: {i['valor']}" for i in m["itens"]])
         saida.append(f"   motor: {m['nome']} · {m['status_texto']}" + ("".join(" · " + x for x in extras)))
     if c.get("destino"):
         saida.append(f"   salvando em: {c['destino']}")
     for l in c.get("linhas", [])[-linhas:]:
-        saida.append(f"   | {l['hora']} {'[' + l['nivel'].upper() + '] ' if l['nivel'] in ('erro', 'aviso') else ''}{l['texto']}")
+        saida.append(f"   | {l['hora']} {'[' + l['nivel'].upper() + '] ' if l['nivel'] in ('erro', 'aviso') else ''}"
+                     f"{l['origem'] + ' › ' if l.get('origem') else ''}{l['texto']}")
     return saida
 
 

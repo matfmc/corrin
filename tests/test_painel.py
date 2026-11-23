@@ -124,6 +124,10 @@ def test_motor_nao_ganha_cartao_e_o_trabalho_aparece_no_agente():
     motor_no_cartao = r["projetos"][0]["motor"]
     assert motor_no_cartao["nome"] == "Omnius" and motor_no_cartao["contadores"] == {"requisições": "3"}
     assert motor_no_cartao["itens"] == [{"rotulo": "Caixa", "valor": "X", "difere": True}]
+    # o terminal do agente mostra também o que o motor disse, na ordem, e o andamento do motor
+    assert [(l["origem"], l["texto"]) for l in r["projetos"][0]["linhas"]] == [
+        ("", "pedindo ao motor"), ("Omnius", "entrando"), ("Omnius", "página 1")]
+    assert (r["projetos"][0]["feitos"], r["projetos"][0]["pct"]) == (100, 50.0)
 
     m = r["motores"][0]
     assert m["status_texto"] == "em uso: Agamemnon, direto"
