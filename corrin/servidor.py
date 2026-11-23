@@ -35,15 +35,20 @@ PAGINA = Path(__file__).with_name("pagina.html")
 class Painel:
     def __init__(self, fontes: list[Fonte]):
         self.fontes = fontes
-        self.estado = Estado([{"projeto": f.projeto, "nome": f.nome, "papel": f.papel, "arte": f.arte} for f in fontes])
+        self.estado = Estado([{"projeto": f.projeto, "nome": f.nome, "papel": f.papel, "arte": f.arte,
+                               "tipo": f.tipo} for f in fontes])
         self.trava = threading.Lock()
 
     def ler(self) -> int:
         novos = [ev for f in self.fontes for ev in f.novos()]
         novos.sort(key=lambda ev: ev.get("ts") or "")
+        gerais = [(f.projeto, f.config_geral()) for f in self.fontes if f.tipo == "motor"]
         with self.trava:
             for ev in novos:
                 self.estado.aplicar(ev)
+            for projeto, geral in gerais:
+                if geral:
+                    self.estado.definir_config(projeto, *geral)
         return len(novos)
 
     def acompanhar(self, intervalo: float = 0.5) -> None:
@@ -103,6 +108,7 @@ def main(args: list[str] | None = None) -> int:
         pasta = RAIZ / "demo"
         for f in fontes:
             f.pasta, f.padrao = pasta / f.projeto, "eventos-*.jsonl"
+        simular.preparar(pasta)
         threading.Thread(target=simular.sem_parar, args=(pasta,), daemon=True).start()
 
     painel = Painel(fontes)

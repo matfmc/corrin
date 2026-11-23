@@ -44,12 +44,29 @@ curl.exe -s http://127.0.0.1:8765/estado.txt
 
 ## O que a página mostra
 
-Cada projeto tem um cartão com a situação (rodando, concluído, parou com erro, sem sinal,
+Há dois tipos de projeto. O **agente** (Agamemnon, Patroclos) tem um trabalho a fazer e ganha
+um cartão. O **motor** (Omnius) navega no SEI a serviço dos agentes: não ganha cartão de
+andamento, para a mesma rodada não aparecer duas vezes. O que ele faz para um agente aparece
+dentro do cartão desse agente, numa linha "Motor" (situação, requisições, caixa).
+
+Cada agente tem um cartão com a situação (rodando, concluído, parou com erro, sem sinal,
 parado), a tarefa em palavras simples, a caixa do SEI em uso (em destaque quando não é a
 padrão), o andamento com barra, velocidade e previsão, as etapas, os contadores próprios do
 trabalho, onde está salvando e um **terminal embutido** com as mesmas linhas da janela de
 comando. Embaixo, as rodadas das últimas 24 horas. O botão "Modo TV" aumenta tudo, para
 uma tela vista de longe.
+
+A faixa **Motor** mostra a configuração do Omnius, só para leitura:
+
+- **Configuração geral:** o que vale quando nada é pedido (endereço do SEI, caixa, pausa entre
+  requisições, caixas extras, pasta de dados, se há login guardado, versão). É o próprio
+  Omnius que a publica em `logs/motor.json`, sem segredos: o painel não lê o `.env`.
+- **Como cada agente usou:** a caixa da última rodada de cada agente e o que ele usou de
+  diferente do geral, em destaque.
+- **Rodada direta:** quando o Omnius roda sozinho, sem agente, é aqui que ela aparece.
+
+Nada disso se edita pela página. Para mudar a configuração, use o `.env` do Omnius ou as
+opções da linha de comando; `uv run omnius config` mostra e republica o que está valendo.
 
 "Sem sinal" aparece quando uma rodada começou, não avisou que terminou e ficou calada por
 mais de 3 minutos (ou o tempo que ela mesma declarar). É uma dedução pelo silêncio: pode ser
@@ -67,10 +84,18 @@ diario = Diario("meuprograma", pasta_de_logs, tarefa="Baixar documentos da caixa
                 caixa="X", caixa_padrao="Auto de Infração", unidade="documentos",
                 etapas=["Entrar no SEI", "Baixar", "Conferir"])
 diario.inicio("entrando no SEI", etapa=0)
-diario.diga("documento 12 de 300 baixado", etapa=1, feitos=12, total=300)
+diario.andamento("documento 12 de 300 baixado", etapa=1, feitos=12, total=300)
 diario.diga("PDF sem texto", nivel="aviso", contadores={"sem texto": 4})
 diario.fim("300 documentos baixados", feitos=300, total=300)
 ```
+
+`diga` escreve uma linha na janela. `andamento` é para o que se repete: na janela, uma linha
+só, que se atualiza no lugar, com barra e porcentagem, para a janela não virar uma lista sem
+fim. No arquivo as duas gravam um evento por chamada, então o painel vê tudo.
+
+Quem chama outro programa como motor passa `diario.para_filho()` no ambiente do processo
+filho. O diário do motor herda de quem é o trabalho, e o painel o mostra dentro do cartão do
+agente. No `corrin.toml`, o motor leva `tipo = "motor"`.
 
 Só o texto é obrigatório. Sem números a rodada aparece apenas como terminal; com `feitos` e
 `total` ganha barra, velocidade e previsão. O painel não sabe o que é um auto de infração ou

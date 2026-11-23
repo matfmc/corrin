@@ -82,6 +82,22 @@
   .contadores { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
   .contadores span { font-size: .82rem; padding: .15rem .6rem; border-radius: 6px; background: var(--neutro-fundo); color: var(--suave); }
   .contadores b { color: var(--texto); }
+  .motor-linha { display: none; margin-top: .7rem; font-size: .82rem; color: var(--suave); overflow-wrap: anywhere; }
+  .motor-linha b { color: var(--texto); font-weight: 600; }
+  .motor { background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; padding: 1rem 1.1rem; margin-bottom: 1rem; }
+  .motor.rodando { border-color: var(--especiaria); }
+  .motor-corpo { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem 2rem; margin-top: .9rem; }
+  .motor h3 { margin: 0 0 .4rem; font-size: .75rem; font-weight: 600; color: var(--apagado); letter-spacing: .06em; text-transform: uppercase; }
+  .motor dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem .9rem; font-size: .88rem; }
+  .motor dt { color: var(--suave); }
+  .motor dd { margin: 0; overflow-wrap: anywhere; }
+  .uso { font-size: .88rem; margin-bottom: .6rem; }
+  .uso .quando { color: var(--apagado); }
+  .uso .itens { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .3rem; }
+  .uso .itens span { font-size: .8rem; padding: .12rem .55rem; border-radius: 6px; background: var(--neutro-fundo); color: var(--suave); }
+  .uso .itens span.difere { background: var(--ambar-fundo); color: var(--ambar); font-weight: 600; }
+  .direta { margin-top: .9rem; padding-top: .8rem; border-top: 1px solid var(--borda); font-size: .9rem; }
+  .vazio-suave { color: var(--apagado); font-size: .88rem; }
   .destino { display: none; margin-top: .7rem; font-size: .78rem; color: var(--apagado); overflow-wrap: anywhere; }
   .terminal-titulo { display: flex; justify-content: space-between; margin: 1rem 0 .3rem; font-size: .75rem;
                      color: var(--apagado); letter-spacing: .06em; text-transform: uppercase; }
@@ -112,10 +128,12 @@
 <div id="queda" role="alert">Sem resposta do painel. O servidor parou? As coletas não dependem dele e seguem rodando.</div>
 <main>
   <div id="cartoes"></div>
+  <h2>Motor</h2>
+  <div id="motores"></div>
   <h2>Rodadas recentes</h2>
   <div class="rolagem"><table><tbody id="rodadas"><tr><td>Nenhuma rodada nas últimas 24 horas.</td></tr></tbody></table></div>
 </main>
-<footer>Só leitura: esta página lê os arquivos de log dos programas e não envia nada a eles. Login e escolhas continuam na janela de cada programa.</footer>
+<footer>Só leitura: esta página lê os arquivos de log dos programas e não envia nada a eles. A configuração do motor é mostrada, não editada: para mudar, use o .env ou as opções do programa. Login e escolhas continuam na janela de cada programa.</footer>
 
 <template id="molde">
   <section class="cartao">
@@ -140,6 +158,7 @@
     </div>
     <ul class="etapas" data-c="etapas"></ul>
     <div class="contadores" data-c="contadores"></div>
+    <div class="motor-linha" data-c="motor"></div>
     <div class="destino mono" data-c="destino"></div>
     <div class="terminal-titulo"><span>Terminal · só leitura</span><span data-c="ultimo"></span></div>
     <div class="terminal mono" data-c="terminal" tabindex="0" aria-label="Saída do programa, só leitura"></div>
@@ -203,6 +222,14 @@
         b.textContent = v; s.append(k + ": ", b); f.contadores.appendChild(s);
       });
     }
+    const m = p.motor;
+    const motorTexto = m ? [m.nome, m.status_texto].concat(Object.entries(m.contadores || {}).map(([k, v]) => k + ": " + v),
+      (m.itens || []).map((i) => i.rotulo + ": " + i.valor)).join(" · ") : "";
+    f.motor.style.display = m ? "block" : "none";
+    if (f.motor.dataset.v !== motorTexto) {
+      f.motor.dataset.v = motorTexto; f.motor.replaceChildren();
+      if (m) { const b = document.createElement("b"); b.textContent = "Motor "; f.motor.append(b, motorTexto); }
+    }
     f.destino.style.display = p.destino ? "block" : "none";
     texto(f.destino, p.destino ? "Salvando em " + p.destino : "");
     texto(f.ultimo, p.ultimo ? "último sinal " + p.ultimo : "");
@@ -223,6 +250,62 @@
       while (t.childElementCount > 300) t.firstChild.remove();
       if (noFim) { t.scrollTop = t.scrollHeight; c.grudado = true; }
     }
+  }
+
+  function el(tag, classe, conteudo) {
+    const no = document.createElement(tag);
+    if (classe) no.className = classe;
+    if (conteudo != null) no.textContent = conteudo;
+    return no;
+  }
+
+  // O motor não tem cartão de andamento: mostra a configuração em vigor, só para leitura.
+  function motores(lista) {
+    const raiz = $("motores"), chave = JSON.stringify(lista);
+    if (raiz.dataset.v === chave) return;
+    raiz.dataset.v = chave; raiz.replaceChildren();
+    if (!lista.length) { raiz.appendChild(el("div", "vazio-suave", "Nenhum motor configurado.")); return; }
+    lista.forEach((m) => {
+      const caixa = el("section", "motor " + m.status);
+      const topo = el("div", "topo"), quem = el("div", "quem"), nome = el("p", "nome");
+      nome.append(el("span", null, m.nome), el("span", "selo " + m.status, m.status_texto));
+      quem.append(nome, el("div", "papel", m.papel));
+      topo.append(quem, el("pre", "arte", m.arte));
+      caixa.appendChild(topo);
+
+      const corpo = el("div", "motor-corpo"), geral = el("div"), usos = el("div");
+      geral.appendChild(el("h3", null, "Configuração geral" + (m.visto ? " · vista em " + m.visto : "")));
+      if (m.config_geral.length) {
+        const dl = el("dl");
+        m.config_geral.forEach((i) => dl.append(el("dt", null, i.rotulo), el("dd", null, i.valor)));
+        geral.appendChild(dl);
+      } else {
+        geral.appendChild(el("div", "vazio-suave", "O motor ainda não publicou a configuração."));
+      }
+      usos.appendChild(el("h3", null, "Como cada agente usou"));
+      if (!m.por_agente.length) usos.appendChild(el("div", "vazio-suave", "Nenhum agente chamou o motor nas últimas 24 horas."));
+      m.por_agente.forEach((a) => {
+        const uso = el("div", "uso"), itens = el("div", "itens");
+        uso.append(el("b", null, a.agente), el("span", "quando", " · " + a.quando + (a.tarefa ? " · " + a.tarefa : "")));
+        if (!a.itens.length) itens.appendChild(el("span", null, "igual ao geral"));
+        a.itens.forEach((i) => itens.appendChild(el("span", i.difere ? "difere" : null,
+          i.rotulo + ": " + i.valor + (i.difere ? " (diferente do geral)" : ""))));
+        uso.appendChild(itens); usos.appendChild(uso);
+      });
+      corpo.append(geral, usos); caixa.appendChild(corpo);
+
+      if (m.direta) {
+        const d = m.direta, linha = el("div", "direta");
+        const andamento = d.feitos != null ? " · " + d.feitos_texto + (d.total != null ? " de " + d.total_texto : "") + " " + d.unidade
+          + (d.pct != null ? " (" + d.pct.toFixed(1).replace(".", ",") + "%)" : "") : "";
+        const ultima = d.linhas && d.linhas.length ? d.linhas[d.linhas.length - 1] : null;
+        linha.append(el("b", null, "Rodada direta, sem agente: "), el("span", "selo " + d.status, d.status_texto),
+          el("span", null, " " + (d.tarefa || "") + andamento));
+        if (ultima) linha.appendChild(el("div", "vazio-suave mono", ultima.hora + " " + ultima.texto));
+        caixa.appendChild(linha);
+      }
+      raiz.appendChild(caixa);
+    });
   }
 
   function historico(rodadas) {
@@ -254,6 +337,7 @@
       $("resumo-atencao").className = "selo erro";
       texto($("resumo-atencao"), e.atencao === 1 ? "1 pede atenção" : e.atencao + " pedem atenção");
       e.projetos.forEach(desenhar);
+      motores(e.motores || []);
       historico(e.rodadas);
       document.title = (e.atencao ? "(!) " : e.rodando ? "(" + e.rodando + ") " : "") + "Corrin · coletas do SEI";
     } catch (erro) {

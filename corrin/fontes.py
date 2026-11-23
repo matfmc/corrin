@@ -26,7 +26,17 @@ class Fonte:
     nome: str = ""
     papel: str = ""
     arte: str = ""
+    tipo: str = "agente"   # "agente" ganha cartão; "motor" ganha a faixa de configuração
     posicoes: dict[Path, int] = field(default_factory=dict)
+
+    def config_geral(self) -> tuple[dict, str] | None:
+        """A configuração que o motor publicou em `motor.json`, na pasta de logs dele:
+        ({rótulo: valor}, quando foi vista). O motor só publica o que não é segredo."""
+        try:
+            dados = json.loads((self.pasta / "motor.json").read_text(encoding="utf-8"))
+            return dict(dados["config"]), str(dados.get("visto", ""))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
 
     def novos(self, agora: datetime | None = None) -> list[dict]:
         """Eventos das linhas completas que apareceram desde a última leitura."""
@@ -98,5 +108,5 @@ def carregar(arquivo: Path) -> tuple[dict, list[Fonte]]:
         fontes.append(Fonte(
             projeto=f["projeto"], pasta=pasta if pasta.is_absolute() else (arquivo.parent / pasta).resolve(),
             padrao=f.get("padrao", "eventos-*.jsonl"), nome=f.get("nome", f["projeto"].capitalize()),
-            papel=f.get("papel", ""), arte=f.get("arte", "").strip("\n")))
+            papel=f.get("papel", ""), arte=f.get("arte", "").strip("\n"), tipo=f.get("tipo", "agente")))
     return dados, fontes

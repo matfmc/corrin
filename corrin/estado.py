@@ -3,6 +3,12 @@
 O servidor aplica cada evento aqui e entrega o retrato pronto, já com os textos em português.
 A página só desenha esse retrato, e `/estado.txt` é o mesmo retrato em texto: quem lê um vê
 exatamente o que o outro mostra.
+
+Há dois tipos de projeto. O **agente** (Agamemnon, Patroclos) é quem tem um trabalho a fazer e
+ganha um cartão. O **motor** (Omnius) é quem navega no SEI a serviço dos agentes: não ganha
+cartão de andamento, e sim uma faixa com a configuração em vigor. O que o motor faz para um
+agente aparece dentro do cartão desse agente; só uma rodada direta do motor, sem agente,
+aparece na faixa dele.
 """
 from __future__ import annotations
 
@@ -11,13 +17,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 LINHAS = 300          # linhas de terminal guardadas por rodada
-HISTORICO = 40        # rodadas guardadas para a lista do dia
+HISTORICO = 60        # rodadas guardadas para a lista do dia
 SEM_SINAL = 180       # segundos de silêncio até avisar, se a rodada não disser outro valor
 
 ROTULOS = {"rodando": "rodando", "concluido": "concluído", "erro": "parou com erro",
            "sem_sinal": "sem sinal", "parado": "parado"}
 _CAMPOS = ("tarefa", "caixa", "caixa_padrao", "unidade", "feitos", "total", "erros", "etapas",
-           "etapa", "destino", "sem_sinal_apos", "estado")
+           "etapa", "destino", "sem_sinal_apos", "estado", "chamador", "rodada_chamador")
 
 
 def milhar(n) -> str:
@@ -47,6 +53,7 @@ class Rodada:
     estruturada: bool = False   # veio algum evento em JSON (e não só linhas de texto)
     campos: dict = field(default_factory=dict)
     contadores: dict = field(default_factory=dict)
+    config: dict = field(default_factory=dict)
     linhas: deque = field(default_factory=lambda: deque(maxlen=LINHAS))
     erros_vistos: int = 0
     primeiro_ponto: tuple[datetime, float] | None = None   # (hora, feitos) do primeiro andamento
@@ -60,6 +67,8 @@ class Rodada:
                 self.campos[campo] = ev[campo]
         if isinstance(ev.get("contadores"), dict):
             self.contadores.update(ev["contadores"])
+        if isinstance(ev.get("config"), dict):
+            self.config.update({str(k): str(v) for k, v in ev["config"].items()})
         nivel = ev.get("nivel") if ev.get("nivel") in ("ok", "aviso", "erro") else "info"
         if nivel == "erro":
             self.erros_vistos += 1
@@ -72,6 +81,10 @@ class Rodada:
             self.linhas.append({"seq": seq, "hora": f"{quando:%H:%M:%S}", "texto": texto, "nivel": nivel})
 
     # -- leitura ---------------------------------------------------------------
+
+    @property
+    def chamador(self) -> str:
+        return str(self.campos.get("chamador") or "")
 
     def status(self, agora: datetime) -> str:
         estado = self.campos.get("estado")
@@ -138,21 +151,31 @@ class Rodada:
         }
 
 
+_SEM_RODADA = {"status": "parado", "status_texto": "parado", "tarefa": "", "linhas": [], "etapas": [],
+               "contadores": {}}
+
+
 class Estado:
     """Todas as rodadas conhecidas, por projeto. Quem chama cuida da trava entre threads."""
 
     def __init__(self, projetos: list[dict]):
-        # projetos: [{"projeto", "nome", "papel", "arte"}], na ordem dos cartões
-        self.projetos = {p["projeto"]: p for p in projetos}
+        # projetos: [{"projeto", "nome", "papel", "arte", "tipo"}], na ordem em que aparecem
+        self.projetos = {p["projeto"]: {"tipo": "agente", **p} for p in projetos}
         self.rodadas: dict[tuple[str, str], Rodada] = {}
+        self.config_geral: dict[str, dict] = {}   # motor -> {"visto": texto, "itens": {rótulo: valor}}
         self.seq = 0
+
+    def definir_config(self, projeto: str, itens: dict, visto: str = "") -> None:
+        """A configuração geral de um motor, como ele mesmo a publicou (sem segredos)."""
+        self.config_geral[projeto] = {"visto": visto, "itens": {str(k): str(v) for k, v in itens.items()}}
 
     def aplicar(self, ev: dict, agora: datetime | None = None) -> None:
         projeto = str(ev.get("projeto") or "")
         if not projeto:
             return
         if projeto not in self.projetos:   # programa novo, que o painel ainda não conhecia
-            self.projetos[projeto] = {"projeto": projeto, "nome": projeto.capitalize(), "papel": "", "arte": ""}
+            self.projetos[projeto] = {"projeto": projeto, "nome": projeto.capitalize(), "papel": "", "arte": "",
+                                      "tipo": "agente"}
         quando = _hora(ev.get("ts")) or agora or datetime.now()
         chave = (projeto, str(ev.get("rodada") or "sem-rodada"))
         rodada = self.rodadas.get(chave)
@@ -164,31 +187,121 @@ class Estado:
         self.seq += 1
         rodada.aplicar(ev, self.seq, quando)
 
+    # -- retrato ---------------------------------------------------------------
+
+    def _nome(self, projeto: str) -> str:
+        return self.projetos.get(projeto, {}).get("nome") or projeto.capitalize()
+
+    def _base(self, chave: str) -> dict:
+        info = self.projetos[chave]
+        return {"projeto": chave, "nome": info.get("nome") or chave, "papel": info.get("papel") or "",
+                "arte": info.get("arte") or ""}
+
+    def _itens(self, motor: str, rodada: Rodada) -> list[dict]:
+        """O que uma rodada usou do motor: a caixa, sempre, e o que foi diferente do geral."""
+        geral = self.config_geral.get(motor, {}).get("itens", {})
+        itens = []
+        for rotulo, valor in rodada.config.items():
+            difere = geral.get(rotulo) != valor
+            if difere or rotulo == "Caixa":
+                itens.append({"rotulo": rotulo, "valor": valor, "difere": difere and rotulo in geral})
+        if not rodada.config and rodada.campos.get("caixa"):
+            itens.append({"rotulo": "Caixa", "valor": str(rodada.campos["caixa"]), "difere": False})
+        return itens
+
+    def _motor_do_cartao(self, agente: str, rodada_id: str, agora: datetime) -> dict | None:
+        """O que o motor fez (ou está fazendo) a serviço desta rodada do agente."""
+        suas = [r for r in self.rodadas.values()
+                if self.projetos[r.projeto]["tipo"] == "motor" and r.chamador == agente
+                and r.campos.get("rodada_chamador") == rodada_id]
+        if not suas:
+            return None
+        r = max(suas, key=lambda r: r.ultimo)
+        ret = r.retrato(agora)
+        return {"nome": self._nome(r.projeto), "status": ret["status"], "status_texto": ret["status_texto"],
+                "contadores": ret["contadores"], "erros": ret["erros"], "itens": self._itens(r.projeto, r)}
+
     def retrato(self, agora: datetime | None = None) -> dict:
         agora = agora or datetime.now()
-        cartoes = []
+        cartoes, motores = [], []
         for chave, info in self.projetos.items():
             suas = [r for r in self.rodadas.values() if r.projeto == chave]
-            cartao = {"projeto": chave, "nome": info.get("nome") or chave, "papel": info.get("papel") or "",
-                      "arte": info.get("arte") or ""}
-            if suas:
-                cartao.update(max(suas, key=lambda r: r.ultimo).retrato(agora))
-            else:
-                cartao.update({"status": "parado", "status_texto": "parado", "tarefa": "", "linhas": [],
-                               "etapas": [], "contadores": {}})
-            cartoes.append(cartao)
+            if info["tipo"] != "motor":
+                cartao = self._base(chave)
+                if suas:
+                    ultima = max(suas, key=lambda r: r.ultimo)
+                    cartao.update(ultima.retrato(agora))
+                    cartao["motor"] = self._motor_do_cartao(chave, ultima.id, agora)
+                else:
+                    cartao.update(_SEM_RODADA, motor=None)
+                cartoes.append(cartao)
+                continue
+
+            geral = self.config_geral.get(chave, {})
+            motor = self._base(chave)
+            motor["config_geral"] = [{"rotulo": k, "valor": v} for k, v in geral.get("itens", {}).items()]
+            motor["visto"] = geral.get("visto", "")
+            por_agente: dict[str, Rodada] = {}
+            for r in suas:
+                if r.chamador and (r.chamador not in por_agente or r.ultimo > por_agente[r.chamador].ultimo):
+                    por_agente[r.chamador] = r
+            motor["por_agente"] = [
+                {"agente": self._nome(a), "quando": f"{r.ultimo:%d/%m %H:%M}", "tarefa": r.campos.get("tarefa") or "",
+                 "status": r.status(agora), "itens": self._itens(chave, r)}
+                for a, r in sorted(por_agente.items(), key=lambda par: par[1].ultimo, reverse=True)]
+            diretas = [r for r in suas if not r.chamador]
+            motor["direta"] = max(diretas, key=lambda r: r.ultimo).retrato(agora) if diretas else None
+            em_uso = [self._nome(r.chamador) if r.chamador else "direto" for r in suas if r.status(agora) == "rodando"]
+            motor["status"] = "rodando" if em_uso else "parado"
+            motor["status_texto"] = ("em uso: " + ", ".join(dict.fromkeys(em_uso))) if em_uso else "parado"
+            motores.append(motor)
+
         historico = []
         for r in sorted(self.rodadas.values(), key=lambda r: r.inicio, reverse=True):
+            do_motor = self.projetos[r.projeto]["tipo"] == "motor"
+            if do_motor and r.chamador:
+                continue   # já está contada na rodada do agente que chamou
             ret = r.retrato(agora)
-            andamento = (f"{ret['feitos_texto']} de {ret['total_texto']}" if ret["total"] is not None and ret["feitos"] is not None
-                         else ret["feitos_texto"] or "")
-            historico.append({"projeto": self.projetos[r.projeto].get("nome") or r.projeto, "tarefa": ret["tarefa"] or "(sem nome)",
-                              "inicio": f"{r.inicio:%d/%m %H:%M}", "tempo": ret["tempo"], "status": ret["status"],
-                              "status_texto": ret["status_texto"], "andamento": andamento, "erros": ret["erros"]})
+            andamento = (f"{ret['feitos_texto']} de {ret['total_texto']}"
+                         if ret["total"] is not None and ret["feitos"] is not None else ret["feitos_texto"] or "")
+            historico.append({"projeto": self._nome(r.projeto) + (" (direto)" if do_motor else ""),
+                              "tarefa": ret["tarefa"] or "(sem nome)", "inicio": f"{r.inicio:%d/%m %H:%M}",
+                              "tempo": ret["tempo"], "status": ret["status"], "status_texto": ret["status_texto"],
+                              "andamento": andamento, "erros": ret["erros"]})
+
+        acompanhados = cartoes + [m["direta"] for m in motores if m["direta"]]
         return {"agora": f"{agora:%d/%m/%Y %H:%M:%S}", "seq": self.seq,
-                "rodando": sum(1 for c in cartoes if c["status"] == "rodando"),
-                "atencao": sum(1 for c in cartoes if c["status"] in ("erro", "sem_sinal")),
-                "projetos": cartoes, "rodadas": historico}
+                "rodando": sum(1 for c in acompanhados if c["status"] == "rodando"),
+                "atencao": sum(1 for c in acompanhados if c["status"] in ("erro", "sem_sinal")),
+                "projetos": cartoes, "motores": motores, "rodadas": historico}
+
+
+def _rodada_em_texto(c: dict, linhas: int) -> list[str]:
+    saida = []
+    if c.get("caixa"):
+        saida.append(f"   caixa: {c['caixa']}" + (f"  (FORA DA PADRÃO: {c['caixa_padrao']})" if c.get("caixa_fora_da_padrao") else ""))
+    if c.get("feitos") is not None:
+        partes = [f"{c['feitos_texto']}" + (f" de {c['total_texto']}" if c.get("total") is not None else "") + f" {c['unidade']}"]
+        if c.get("pct") is not None:
+            partes.append(f"{c['pct']}%")
+        partes += [x for x in (c.get("velocidade"), f"faltam {c['falta']}" if c.get("falta") else None) if x]
+        saida.append("   andamento: " + " · ".join(partes))
+    if c.get("rodada"):
+        saida.append(f"   tempo: {c['tempo']} · erros: {c['erros']} · último sinal: {c['ultimo']}")
+    if c.get("etapas"):
+        marca = {"feita": "[x]", "atual": "[>]", "pendente": "[ ]", "falhou": "[!]"}
+        saida.append("   etapas: " + "  ".join(f"{marca[e['situacao']]} {e['nome']}" for e in c["etapas"]))
+    if c.get("contadores"):
+        saida.append("   contadores: " + " · ".join(f"{k}: {v}" for k, v in c["contadores"].items()))
+    m = c.get("motor")
+    if m:
+        extras = [f"{k}: {v}" for k, v in m["contadores"].items()] + [f"{i['rotulo']}: {i['valor']}" for i in m["itens"]]
+        saida.append(f"   motor: {m['nome']} · {m['status_texto']}" + ("".join(" · " + x for x in extras)))
+    if c.get("destino"):
+        saida.append(f"   salvando em: {c['destino']}")
+    for l in c.get("linhas", [])[-linhas:]:
+        saida.append(f"   | {l['hora']} {'[' + l['nivel'].upper() + '] ' if l['nivel'] in ('erro', 'aviso') else ''}{l['texto']}")
+    return saida
 
 
 def em_texto(retrato: dict, linhas: int = 12) -> str:
@@ -196,25 +309,22 @@ def em_texto(retrato: dict, linhas: int = 12) -> str:
     saida = [f"PAINEL DO SEI · {retrato['agora']} · {retrato['rodando']} rodando · {retrato['atencao']} pedindo atenção", ""]
     for c in retrato["projetos"]:
         saida.append(f"== {c['nome']} · {c['status_texto'].upper()}" + (f" · {c['tarefa']}" if c["tarefa"] else ""))
-        if c.get("caixa"):
-            saida.append(f"   caixa: {c['caixa']}" + (f"  (FORA DA PADRÃO: {c['caixa_padrao']})" if c.get("caixa_fora_da_padrao") else ""))
-        if c.get("feitos") is not None:
-            partes = [f"{c['feitos_texto']}" + (f" de {c['total_texto']}" if c.get("total") is not None else "") + f" {c['unidade']}"]
-            if c.get("pct") is not None:
-                partes.append(f"{c['pct']}%")
-            partes += [x for x in (c.get("velocidade"), f"faltam {c['falta']}" if c.get("falta") else None) if x]
-            saida.append("   andamento: " + " · ".join(partes))
-        if c.get("rodada"):
-            saida.append(f"   tempo: {c['tempo']} · erros: {c['erros']} · último sinal: {c['ultimo']}")
-        if c.get("etapas"):
-            marca = {"feita": "[x]", "atual": "[>]", "pendente": "[ ]", "falhou": "[!]"}
-            saida.append("   etapas: " + "  ".join(f"{marca[e['situacao']]} {e['nome']}" for e in c["etapas"]))
-        if c.get("contadores"):
-            saida.append("   contadores: " + " · ".join(f"{k}: {v}" for k, v in c["contadores"].items()))
-        if c.get("destino"):
-            saida.append(f"   salvando em: {c['destino']}")
-        for l in c["linhas"][-linhas:]:
-            saida.append(f"   | {l['hora']} {'[' + l['nivel'].upper() + '] ' if l['nivel'] in ('erro', 'aviso') else ''}{l['texto']}")
+        saida += _rodada_em_texto(c, linhas) + [""]
+    for m in retrato["motores"]:
+        saida.append(f"-- MOTOR {m['nome']} · {m['status_texto']}")
+        if m["config_geral"]:
+            saida.append(f"   configuração geral" + (f" (vista em {m['visto']})" if m["visto"] else "") + ":")
+            saida += [f"      {i['rotulo']}: {i['valor']}" for i in m["config_geral"]]
+        else:
+            saida.append("   configuração geral: ainda não publicada pelo motor")
+        for a in m["por_agente"]:
+            usados = " · ".join(f"{i['rotulo']}: {i['valor']}" + (" (diferente do geral)" if i["difere"] else "")
+                                for i in a["itens"]) or "igual ao geral"
+            saida.append(f"   usado por {a['agente']} em {a['quando']}: {usados}")
+        if m["direta"]:
+            d = m["direta"]
+            saida.append(f"   rodada direta: {d['status_texto'].upper()}" + (f" · {d['tarefa']}" if d["tarefa"] else ""))
+            saida += _rodada_em_texto(d, linhas)
         saida.append("")
     if retrato["rodadas"]:
         saida.append("RODADAS RECENTES")

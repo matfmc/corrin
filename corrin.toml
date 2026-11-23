@@ -1,16 +1,21 @@
 # Fontes do painel: de onde ele lê o andamento de cada projeto.
 #
-# Cada [[fonte]] vira um cartão, na ordem em que aparece aqui. `pasta` pode ser relativa a
+# Cada [[fonte]] é um projeto, na ordem em que aparece aqui. `pasta` pode ser relativa a
 # este arquivo. `padrao` escolhe os arquivos: `.jsonl` é lido como diário (ver
 # corrin/diario.py); qualquer outro é texto puro e aparece só como terminal.
+#
+# `tipo = "agente"` (o padrão) ganha um cartão de andamento. `tipo = "motor"` é quem navega
+# no SEI a serviço dos agentes: ganha a faixa de configuração, e o que faz para um agente
+# aparece dentro do cartão desse agente.
 # Projeto novo: copie o diario.py para ele e acrescente uma [[fonte]].
 
 porta = 8765
 
 [[fonte]]
 projeto = "omnius"
+tipo = "motor"
 nome = "Omnius"
-papel = "Navegação e coleta no SEI"
+papel = "Motor: navegação e coleta no SEI"
 pasta = "../omnius/logs"
 padrao = "eventos-*.jsonl"
 arte = '''

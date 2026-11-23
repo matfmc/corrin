@@ -102,3 +102,51 @@ def test_linha_pela_metade_espera_e_texto_puro_vira_terminal(tmp_path):
         e.aplicar(x, agora=T0)
     c = e.retrato(datetime.now() + timedelta(days=2))["projetos"][0]
     assert c["status"] == "parado" and len(c["linhas"]) == 2   # texto puro nunca vira "sem sinal"
+
+
+def test_motor_nao_ganha_cartao_e_o_trabalho_aparece_no_agente():
+    e = Estado([{"projeto": "omnius", "nome": "Omnius", "papel": "", "arte": "", "tipo": "motor"},
+                {"projeto": "agamemnon", "nome": "Agamemnon", "papel": "", "arte": ""}])
+    e.definir_config("omnius", {"Caixa": "Auto de Infração", "Pausa entre requisições": "0,2 s"}, "23/11 10:00")
+    do_agente = dict(chamador="agamemnon", rodada_chamador="r1")
+    for x in (
+        ev(0, "pedindo ao motor", estado="inicio", tarefa="Lista da caixa X"),
+        {**ev(1, "entrando", estado="inicio", config={"Caixa": "X", "Pausa entre requisições": "0,2 s"}, **do_agente),
+         "projeto": "omnius", "rodada": "m1"},
+        {**ev(5, "página 1", feitos=100, total=200, contadores={"requisições": 3}, **do_agente),
+         "projeto": "omnius", "rodada": "m1"},
+        {**ev(2, "coleta antiga, direta", estado="inicio", tarefa="Árvore de 5 processos"), "projeto": "omnius", "rodada": "m0"},
+    ):
+        e.aplicar({"_json": True, **x})
+    r = e.retrato(T0 + timedelta(seconds=6))
+
+    assert [c["projeto"] for c in r["projetos"]] == ["agamemnon"]
+    motor_no_cartao = r["projetos"][0]["motor"]
+    assert motor_no_cartao["nome"] == "Omnius" and motor_no_cartao["contadores"] == {"requisições": "3"}
+    assert motor_no_cartao["itens"] == [{"rotulo": "Caixa", "valor": "X", "difere": True}]
+
+    m = r["motores"][0]
+    assert m["status_texto"] == "em uso: Agamemnon, direto"
+    assert m["config_geral"][0] == {"rotulo": "Caixa", "valor": "Auto de Infração"}
+    assert m["por_agente"][0]["agente"] == "Agamemnon" and m["por_agente"][0]["itens"][0]["difere"] is True
+    assert m["direta"]["tarefa"] == "Árvore de 5 processos"
+    # no histórico, o trabalho do motor para o agente não aparece duas vezes
+    assert [h["projeto"] for h in r["rodadas"]] == ["Omnius (direto)", "Agamemnon"]
+    assert r["rodando"] == 2
+    texto = em_texto(r)
+    assert "-- MOTOR Omnius" in texto and "motor: Omnius" in texto and "(diferente do geral)" in texto
+
+
+def test_linha_de_andamento_cabe_numa_linha_e_o_diario_herda_o_chamador(tmp_path, monkeypatch):
+    from corrin.diario import linha_de_andamento
+    linha = linha_de_andamento("10:00:00", "página 12 de 20", 1200, 2000, largura=60)
+    assert linha.startswith("10:00:00 [████████████░░░░░░░░]  60% página 12")
+    assert len(linha_de_andamento("10:00:00", "x" * 500, 1, 2, largura=40)) == 40
+
+    agente = Diario("agamemnon", tmp_path / "a", eco=False)
+    for chave, valor in agente.para_filho().items():
+        monkeypatch.setenv(chave, valor)
+    motor = Diario("omnius", tmp_path / "m", eco=False)
+    motor.andamento("página 1", feitos=1, total=2)
+    gravado = json.loads(next((tmp_path / "m").glob("*.jsonl")).read_text(encoding="utf-8"))
+    assert (gravado["chamador"], gravado["rodada_chamador"]) == ("agamemnon", agente.rodada)

@@ -7,6 +7,8 @@ exemplo de como um programa novo fala com o painel.
 """
 from __future__ import annotations
 
+import json
+import os
 import random
 import shutil
 import threading
@@ -14,6 +16,10 @@ import time
 from pathlib import Path
 
 from .diario import Diario
+
+GERAL = {"Endereço do SEI": "https://sei.exemplo", "Caixa": "Auto de Infração",
+         "Pausa entre requisições": "0,2 s", "Caixas extras": "Caixa A, Caixa B",
+         "Pasta de dados": r"C:\dados-ficticios\omnius", "Login guardado": "sim", "Versão": "demo"}
 
 CAIXA, PADRAO = "Caixa Fictícia", "Auto de Infração"
 
@@ -25,11 +31,17 @@ def _numero(i: int) -> str:
 def lista_da_caixa(pasta: Path, total: int = 1983, passo: float = 0.7) -> None:
     """Omnius navega e Agamemnon grava: os dois contam a mesma rodada, cada um do seu lado."""
     comuns = dict(tarefa=f"Lista da caixa {CAIXA}", caixa=CAIXA, caixa_padrao=PADRAO, unidade="processos", eco=False)
-    omnius = Diario("omnius", pasta / "omnius", etapas=["Entrar no SEI", "Abrir a caixa", "Ler as páginas"], **comuns)
     agamemnon = Diario("agamemnon", pasta / "agamemnon", destino=r"C:\dados-ficticios\agamemnon\caixas\Caixa Fictícia",
                        etapas=["Entrar no SEI", "Abrir a caixa", "Ler a lista de processos",
                                "Conferir o total com o SEI", "Gravar o CSV"], **comuns)
-    omnius.inicio("entrando no SEI (https://sei.exemplo)", etapa=0)
+    # O motor é chamado pelo agente: o diário dele herda de quem é o trabalho.
+    os.environ.update(agamemnon.para_filho())
+    try:
+        omnius = Diario("omnius", pasta / "omnius", etapas=["Entrar no SEI", "Abrir a caixa", "Ler as páginas"], **comuns)
+    finally:
+        for chave in agamemnon.para_filho():
+            os.environ.pop(chave, None)
+    omnius.inicio("entrando no SEI (https://sei.exemplo)", etapa=0, config={**GERAL, "Caixa": CAIXA})
     agamemnon.inicio("pedindo a lista ao Omnius", etapa=0)
     time.sleep(passo * 2)
     omnius.diga(f"sessão aberta na caixa {CAIXA}; só a tela de controle de processos será pedida", etapa=1)
@@ -39,7 +51,7 @@ def lista_da_caixa(pasta: Path, total: int = 1983, passo: float = 0.7) -> None:
         time.sleep(passo)
         lidos = min(total, p * 100)
         texto = f"página {p} de {paginas}: {lidos - (p - 1) * 100} processos · até {_numero(lidos)}"
-        omnius.diga(texto, etapa=2, feitos=lidos, total=total)
+        omnius.diga(texto, etapa=2, feitos=lidos, total=total, contadores={"requisições": p + 2})
         agamemnon.diga(texto, etapa=2, feitos=lidos, total=total)
     omnius.fim(f"{total} processos da caixa lidos em {paginas + 2} requisições", feitos=total, total=total)
     time.sleep(passo)
@@ -70,9 +82,17 @@ def fila_de_lacunas(pasta: Path, total: int = 60, passo: float = 1.6) -> None:
           feitos=total, total=total, erros=erros)
 
 
+def preparar(pasta: Path) -> None:
+    """Começa a demonstração do zero. Tem de rodar antes de o painel ler a pasta: sobras de
+    uma demonstração interrompida apareceriam como rodadas "sem sinal"."""
+    shutil.rmtree(pasta, ignore_errors=True)
+    (pasta / "omnius").mkdir(parents=True, exist_ok=True)
+    (pasta / "omnius" / "motor.json").write_text(
+        json.dumps({"visto": time.strftime("%d/%m %H:%M"), "config": GERAL}, ensure_ascii=False), encoding="utf-8")
+
+
 def sem_parar(pasta: Path) -> None:
     """Repete as rodadas para o painel de demonstração ter sempre algo acontecendo."""
-    shutil.rmtree(pasta, ignore_errors=True)
 
     def repetir(rodada, pausa: float) -> None:
         while True:
