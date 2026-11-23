@@ -236,6 +236,12 @@ class Estado:
                 del self.rodadas[mais_antiga]
         self.seq += 1
         rodada.aplicar(ev, self.seq, quando)
+        # O motor trabalhando para um agente é sinal de vida da rodada do agente: numa rodada
+        # longa o agente só espera, e não pode aparecer como "sem sinal" enquanto o motor anda.
+        if ev.get("chamador") and ev.get("rodada_chamador"):
+            do_agente = self.rodadas.get((str(ev["chamador"]), str(ev["rodada_chamador"])))
+            if do_agente is not None:
+                do_agente.ultimo = max(do_agente.ultimo, quando)
 
     # -- retrato ---------------------------------------------------------------
 

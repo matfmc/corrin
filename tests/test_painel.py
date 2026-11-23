@@ -138,6 +138,9 @@ def test_motor_nao_ganha_cartao_e_o_trabalho_aparece_no_agente():
     assert [(l["origem"], l["texto"]) for l in r["projetos"][0]["linhas"]] == [
         ("", "pedindo ao motor"), ("Omnius", "entrando"), ("Omnius", "página 1")]
     assert (r["projetos"][0]["feitos"], r["projetos"][0]["pct"]) == (100, 50.0)
+    # o motor andando mantém a rodada do agente viva, mesmo com o agente calado há muito tempo
+    e.aplicar({"_json": True, **ev(3000, "ainda baixando", **do_agente), "projeto": "omnius", "rodada": "m1"})
+    assert e.retrato(T0 + timedelta(seconds=3010))["projetos"][0]["status"] == "rodando"
     # cada sessão do motor tem a sua linha no cartão do agente, com o último que disse
     for canal, texto in ((2, "sessão 2 · doc A"), (1, "sessão 1 · doc B"), (2, "sessão 2 · doc C")):
         e.aplicar({"_json": True, **ev(5, texto, canal=canal, **do_agente), "projeto": "omnius", "rodada": "m1"})
