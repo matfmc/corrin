@@ -31,7 +31,7 @@ def test_andamento_velocidade_e_previsao():
     ], agora=T0 + timedelta(seconds=25))
     c = r["projetos"][0]
     assert (c["status"], c["pct"], c["feitos_texto"], c["total_texto"]) == ("rodando", 30.0, "300", "1.000")
-    assert c["velocidade"] == "20 proc/s" and c["falta"] == "35 s"
+    assert c["velocidade"] == "20 proc/s" and c["falta"] == "35 s"   # 200 em 10 s, na etapa em andamento
     assert c["caixa_fora_da_padrao"] is True
     assert [e["situacao"] for e in c["etapas"]] == ["feita", "atual", "pendente"]
     assert [l["texto"] for l in c["linhas"]] == ["começou", "página 1", "página 2"]
@@ -42,6 +42,9 @@ def test_fim_erro_e_sem_sinal():
     base = [ev(0, "começou", estado="inicio", etapas=["A", "B"], etapa=0), ev(5, "meio", etapa=1, feitos=1, total=2)]
     ok = estado_de(base + [ev(9, "pronto", estado="fim", nivel="ok", feitos=2, total=2)], T0 + timedelta(hours=1))
     assert ok["projetos"][0]["status"] == "concluido" and ok["projetos"][0]["tempo"] == "9 s"
+    faltou = estado_de(base + [ev(9, "pronto", estado="fim", nivel="ok", feitos=1, total=2)], T0 + timedelta(hours=1))
+    assert (faltou["projetos"][0]["status"], faltou["projetos"][0]["status_texto"]) == ("parcial", "concluído com pendências")
+    assert faltou["projetos"][0]["velocidade"] == "6.7 proc/min" or faltou["projetos"][0]["velocidade"].endswith("/min")
     assert all(e["situacao"] == "feita" for e in ok["projetos"][0]["etapas"])
 
     falhou = estado_de(base + [ev(9, "quebrou", estado="falhou", nivel="erro")], T0 + timedelta(seconds=10))
@@ -63,6 +66,13 @@ def test_rodada_nova_toma_o_cartao_e_a_antiga_fica_no_historico():
     ], T0 + timedelta(seconds=61))
     assert r["projetos"][0]["tarefa"] == "T2"
     assert [h["tarefa"] for h in r["rodadas"]] == ["T2", "T1"]
+    # largada sem avisar o fim e substituída por outra: "interrompida", e não "sem sinal" para sempre
+    largada = estado_de([ev(0, "primeira", estado="inicio", tarefa="T1"),
+                         {**ev(60, "segunda", estado="inicio", tarefa="T2"), "rodada": "r2"},
+                         {**ev(61, "linha que só move a barra", feitos=1, total=2, sem_linha=True), "rodada": "r2"}],
+                        T0 + timedelta(minutes=30))
+    assert [h["status"] for h in largada["rodadas"]] == ["sem_sinal", "interrompida"]
+    assert [l["texto"] for l in largada["projetos"][0]["linhas"]] == ["segunda"]
 
 
 def test_do_diario_ao_retrato(tmp_path, capsys):

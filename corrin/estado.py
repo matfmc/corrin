@@ -20,8 +20,10 @@ LINHAS = 1500         # linhas de terminal guardadas por rodada
 HISTORICO = 60        # rodadas guardadas para a lista do dia
 SEM_SINAL = 180       # segundos de silêncio até avisar, se a rodada não disser outro valor
 
-ROTULOS = {"rodando": "rodando", "concluido": "concluído", "erro": "parou com erro",
-           "sem_sinal": "sem sinal", "parado": "parado"}
+DIRETA_RECENTE = 1800  # a rodada direta do motor sai da faixa dele depois de 30 minutos parada
+
+ROTULOS = {"rodando": "rodando", "concluido": "concluído", "parcial": "concluído com pendências",
+           "erro": "parou com erro", "sem_sinal": "sem sinal", "parado": "parado", "interrompida": "interrompida"}
 _CAMPOS = ("tarefa", "caixa", "caixa_padrao", "unidade", "feitos", "total", "erros", "etapas",
            "etapa", "destino", "sem_sinal_apos", "estado", "chamador", "rodada_chamador")
 
@@ -58,6 +60,7 @@ class Rodada:
     erros_vistos: int = 0
     primeiro_ponto: tuple[datetime, float] | None = None   # (hora, feitos) do primeiro andamento
     ultimo_ponto: tuple[datetime, float] | None = None
+    etapa_do_ponto: object = None
 
     def aplicar(self, ev: dict, seq: int, quando: datetime) -> None:
         self.ultimo = max(self.ultimo, quando)
@@ -74,11 +77,13 @@ class Rodada:
             self.erros_vistos += 1
         if isinstance(ev.get("feitos"), (int, float)):
             ponto = (quando, float(ev["feitos"]))
-            self.primeiro_ponto = self.primeiro_ponto or ponto
+            # A velocidade é a da etapa em andamento: ao mudar de etapa, a conta recomeça.
+            if self.primeiro_ponto is None or ev.get("etapa") != self.etapa_do_ponto:
+                self.primeiro_ponto, self.etapa_do_ponto = ponto, ev.get("etapa")
             self.ultimo_ponto = ponto
         texto = str(ev.get("texto") or "").rstrip()
         # `eco_do_motor`: o agente só repetiu o que o motor já contou; valem os números, não a linha.
-        if texto and not ev.get("eco_do_motor"):
+        if texto and not ev.get("eco_do_motor") and not ev.get("sem_linha"):
             self.linhas.append({"seq": seq, "hora": f"{quando:%H:%M:%S}", "texto": texto, "nivel": nivel,
                                 "origem": ""})
 
@@ -91,7 +96,9 @@ class Rodada:
     def status(self, agora: datetime) -> str:
         estado = self.campos.get("estado")
         if estado == "fim":
-            return "concluido"
+            feitos, total = self.campos.get("feitos"), self.campos.get("total")
+            faltou = isinstance(feitos, (int, float)) and isinstance(total, (int, float)) and feitos < total
+            return "parcial" if faltou else "concluido"
         if estado == "falhou":
             return "erro"
         silencio = (agora - self.ultimo).total_seconds()
@@ -116,6 +123,10 @@ class Rodada:
         vel = self.velocidade()
         fim = self.ultimo if status != "rodando" else agora
         velocidade = falta = None
+        if status != "rodando":
+            # Rodada parada: vale a média da rodada inteira, e não o ritmo da última etapa.
+            total_s = (self.ultimo - self.inicio).total_seconds()
+            vel = feitos / total_s if isinstance(feitos, (int, float)) and feitos and total_s > 0 else None
         if vel:
             velocidade = f"{vel:.0f} {unidade[:4]}/s" if vel >= 1 else f"{vel * 60:.1f} {unidade[:4]}/min"
             if status == "rodando" and isinstance(total, (int, float)) and total > (feitos or 0):
@@ -127,7 +138,7 @@ class Rodada:
         nomes = c.get("etapas") if isinstance(c.get("etapas"), list) else []
         atual = c.get("etapa") if isinstance(c.get("etapa"), int) else -1
         for i, nome in enumerate(nomes):
-            if status == "concluido" or i < atual:
+            if status in ("concluido", "parcial") or i < atual:
                 situacao = "feita"
             elif i == atual:
                 situacao = "falhou" if status == "erro" else "atual"
@@ -265,7 +276,10 @@ class Estado:
                  "status": r.status(agora), "itens": self._itens(chave, r)}
                 for a, r in sorted(por_agente.items(), key=lambda par: par[1].ultimo, reverse=True)]
             diretas = [r for r in suas if not r.chamador]
-            motor["direta"] = max(diretas, key=lambda r: r.ultimo).retrato(agora) if diretas else None
+            ultima_direta = max(diretas, key=lambda r: r.ultimo) if diretas else None
+            recente = ultima_direta is not None and (ultima_direta.status(agora) == "rodando"
+                                                     or (agora - ultima_direta.ultimo).total_seconds() <= DIRETA_RECENTE)
+            motor["direta"] = ultima_direta.retrato(agora) if recente else None
             em_uso = [self._nome(r.chamador) if r.chamador else "direto" for r in suas if r.status(agora) == "rodando"]
             motor["status"] = "rodando" if em_uso else "parado"
             motor["status_texto"] = ("em uso: " + ", ".join(dict.fromkeys(em_uso))) if em_uso else "parado"
@@ -277,6 +291,14 @@ class Estado:
             if do_motor and r.chamador:
                 continue   # já está contada na rodada do agente que chamou
             ret = r.retrato(agora)
+            do_seu_motor = None if do_motor else self._motor_do_cartao(r.projeto, r.id, agora)
+            if do_seu_motor:
+                ret["erros"] = (ret["erros"] or 0) + do_seu_motor["erros"]
+                if ret["feitos"] is None and do_seu_motor["andamento"]["feitos"] is not None:
+                    ret.update(do_seu_motor["andamento"])
+            # Sem aviso de fim, mas o mesmo projeto já começou outra rodada depois: não travou, foi largada.
+            if ret["status"] == "sem_sinal" and any(o.projeto == r.projeto and o.inicio > r.inicio for o in self.rodadas.values()):
+                ret["status"], ret["status_texto"] = "interrompida", ROTULOS["interrompida"]
             andamento = (f"{ret['feitos_texto']} de {ret['total_texto']}"
                          if ret["total"] is not None and ret["feitos"] is not None else ret["feitos_texto"] or "")
             historico.append({"projeto": self._nome(r.projeto) + (" (direto)" if do_motor else ""),
@@ -312,7 +334,8 @@ def _rodada_em_texto(c: dict, linhas: int) -> list[str]:
     if m:
         extras = ([f"{k}: {v}" for k, v in m["contadores"].items()] + ([f"erros: {m['erros']}"] if m["erros"] else [])
                   + [f"{i['rotulo']}: {i['valor']}" for i in m["itens"]])
-        saida.append(f"   motor: {m['nome']} · {m['status_texto']}" + ("".join(" · " + x for x in extras)))
+        saida.append(f"   motor: {m['nome']} · {m['status_texto']}" + (" · nesta chamada" if m["contadores"] else "")
+                     + ("".join(" · " + x for x in extras)))
     if c.get("destino"):
         saida.append(f"   salvando em: {c['destino']}")
     for l in c.get("linhas", [])[-linhas:]:
@@ -341,11 +364,11 @@ def em_texto(retrato: dict, linhas: int = 12) -> str:
         if m["direta"]:
             d = m["direta"]
             saida.append(f"   rodada direta: {d['status_texto'].upper()}" + (f" · {d['tarefa']}" if d["tarefa"] else ""))
-            saida += _rodada_em_texto(d, linhas)
+            saida += _rodada_em_texto(d, 3)
         saida.append("")
     if retrato["rodadas"]:
         saida.append("RODADAS RECENTES")
         for r in retrato["rodadas"][:15]:
             saida.append(f"   {r['inicio']} · {r['projeto']} · {r['tarefa']} · {r['status_texto']} · {r['andamento']} · {r['tempo']}"
-                         + (f" · {r['erros']} erros" if r["erros"] else ""))
+                         + (f" · {r['erros']} erro{'s' if r['erros'] != 1 else ''}" if r["erros"] else ""))
     return "\n".join(saida) + "\n"

@@ -37,7 +37,7 @@
   .selo { display: inline-block; font-size: .8rem; font-weight: 600; padding: .15rem .65rem; border-radius: 999px;
           background: var(--neutro-fundo); color: var(--suave); white-space: nowrap; }
   .selo.rodando, .selo.concluido { background: var(--verde-fundo); color: var(--verde); }
-  .selo.sem_sinal { background: var(--ambar-fundo); color: var(--ambar); }
+  .selo.sem_sinal, .selo.parcial { background: var(--ambar-fundo); color: var(--ambar); }
   .selo.erro { background: var(--vermelho-fundo); color: var(--vermelho); }
   .selo.rodando::before { content: ""; display: inline-block; width: .5em; height: .5em; margin-right: .45em;
                           border-radius: 50%; background: var(--verde); animation: pulso 1.4s ease-in-out infinite; }
@@ -50,7 +50,7 @@
   .cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; padding: 1rem 1.1rem; min-width: 0; }
   .cartao.rodando { border-color: var(--especiaria); }
   .cartao.erro { border-color: var(--vermelho); }
-  .cartao.sem_sinal { border-color: var(--ambar); }
+  .cartao.sem_sinal, .cartao.parcial { border-color: var(--ambar); }
   .topo { display: flex; gap: .75rem; align-items: flex-start; }
   .topo .quem { flex: 1; min-width: 0; }
   .nome { font-size: 1.35rem; font-weight: 600; margin: 0 0 .1rem; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
@@ -224,7 +224,8 @@
       });
     }
     const m = p.motor;
-    const motorTexto = m ? [m.nome, m.status_texto].concat(Object.entries(m.contadores || {}).map(([k, v]) => k + ": " + v),
+    const motorTexto = m ? [m.nome, m.status_texto].concat(Object.keys(m.contadores || {}).length ? ["nesta chamada"] : [],
+      Object.entries(m.contadores || {}).map(([k, v]) => k + ": " + v),
       m.erros ? ["erros: " + m.erros] : [],
       (m.itens || []).map((i) => i.rotulo + ": " + i.valor)).join(" · ") : "";
     f.motor.style.display = m ? "block" : "none";
@@ -327,7 +328,7 @@
       celula(r.inicio, "num mono"); celula(r.projeto); celula(r.tarefa);
       const selo = document.createElement("span"); selo.className = "selo " + r.status; selo.textContent = r.status_texto;
       tr.insertCell().appendChild(selo);
-      celula(r.andamento, "num"); celula(r.tempo, "num"); celula(r.erros ? r.erros + " erros" : "", "num");
+      celula(r.andamento, "num"); celula(r.tempo, "num"); celula(r.erros ? r.erros + (r.erros === 1 ? " erro" : " erros") : "", "num");
     });
   }
 
