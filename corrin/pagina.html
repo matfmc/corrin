@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Corrin · coletas do SEI</title>
+<style>
+  :root {
+    --fundo: #14110f; --cartao: #1e1a17; --fosso: #0d0b0a; --borda: #3a322c;
+    --texto: #f3ebe1; --suave: #b3a698; --apagado: #7d7268;
+    --especiaria: #ef8a2e; --verde: #5dbb6f; --ambar: #e6b445; --vermelho: #ea6055;
+    --verde-fundo: #1d3323; --ambar-fundo: #3a2f12; --vermelho-fundo: #3d1c19; --neutro-fundo: #2a2520;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-tema="escuro"]) {
+      --fundo: #f5efe6; --cartao: #fffdf9; --fosso: #201b17; --borda: #dccfbe;
+      --texto: #2a231d; --suave: #6b5f53; --apagado: #96897b;
+      --especiaria: #c2600f; --verde: #2f8a43; --ambar: #96700a; --vermelho: #c23b30;
+      --verde-fundo: #dff1e2; --ambar-fundo: #f6e9c4; --vermelho-fundo: #f8dcd8; --neutro-fundo: #ece3d6;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { font-size: 16px; }
+  html.tv { font-size: 21px; }
+  body { margin: 0; background: var(--fundo); color: var(--texto);
+         font-family: "Segoe UI", system-ui, -apple-system, sans-serif; line-height: 1.45; }
+  .mono, pre { font-family: "Cascadia Mono", Consolas, "Courier New", monospace; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; padding: 1rem 1.25rem .5rem; }
+  h1 { margin: 0; font-size: 1.5rem; font-weight: 600; letter-spacing: .12em; color: var(--especiaria); }
+  header .sub { color: var(--suave); font-size: .9rem; }
+  header .espaco { flex: 1; }
+  #relogio { font-size: 1.05rem; color: var(--suave); font-variant-numeric: tabular-nums; }
+  button { font: inherit; font-size: .85rem; color: var(--suave); background: transparent; cursor: pointer;
+           border: 1px solid var(--borda); border-radius: 6px; padding: .3rem .7rem; }
+  button:hover { color: var(--texto); border-color: var(--suave); }
+  .selo { display: inline-block; font-size: .8rem; font-weight: 600; padding: .15rem .65rem; border-radius: 999px;
+          background: var(--neutro-fundo); color: var(--suave); white-space: nowrap; }
+  .selo.rodando, .selo.concluido { background: var(--verde-fundo); color: var(--verde); }
+  .selo.sem_sinal { background: var(--ambar-fundo); color: var(--ambar); }
+  .selo.erro { background: var(--vermelho-fundo); color: var(--vermelho); }
+  .selo.rodando::before { content: ""; display: inline-block; width: .5em; height: .5em; margin-right: .45em;
+                          border-radius: 50%; background: var(--verde); animation: pulso 1.4s ease-in-out infinite; }
+  @keyframes pulso { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .selo.rodando::before { animation: none; } }
+  #queda { display: none; margin: 0 1.25rem .5rem; padding: .6rem .9rem; border-radius: 8px;
+           background: var(--vermelho-fundo); color: var(--vermelho); font-weight: 600; }
+  main { padding: .5rem 1.25rem 2rem; }
+  #cartoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: 1rem; align-items: start; }
+  .cartao { background: var(--cartao); border: 1px solid var(--borda); border-radius: 12px; padding: 1rem 1.1rem; min-width: 0; }
+  .cartao.rodando { border-color: var(--especiaria); }
+  .cartao.erro { border-color: var(--vermelho); }
+  .cartao.sem_sinal { border-color: var(--ambar); }
+  .topo { display: flex; gap: .75rem; align-items: flex-start; }
+  .topo .quem { flex: 1; min-width: 0; }
+  .nome { font-size: 1.35rem; font-weight: 600; margin: 0 0 .1rem; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+  .papel { color: var(--apagado); font-size: .85rem; }
+  .arte { margin: 0; font-size: .58rem; line-height: 1.05; color: var(--especiaria); opacity: .75; }
+  .tarefa { font-size: 1.05rem; margin: .8rem 0 .4rem; min-height: 1.5em; overflow-wrap: anywhere; }
+  .caixa { display: none; font-size: .85rem; font-weight: 600; padding: .2rem .7rem; border-radius: 6px;
+           background: var(--verde-fundo); color: var(--verde); }
+  .caixa.fora { background: var(--ambar-fundo); color: var(--ambar); }
+  .numeros { display: flex; align-items: baseline; gap: .5rem; margin: .9rem 0 .35rem; flex-wrap: wrap; }
+  .feitos { font-size: 2.1rem; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+  .de { color: var(--suave); }
+  .pct { margin-left: auto; font-size: 1.2rem; font-weight: 600; color: var(--suave); font-variant-numeric: tabular-nums; }
+  .barra { height: .7rem; border-radius: 999px; background: var(--neutro-fundo); overflow: hidden; }
+  .barra > div { height: 100%; width: 0; background: var(--especiaria); border-radius: 999px; transition: width .6s ease; }
+  .concluido .barra > div { background: var(--verde); }
+  .erro .barra > div { background: var(--vermelho); }
+  .medidas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin-top: .8rem; }
+  .medidas div { min-width: 0; }
+  .medidas small { display: block; color: var(--apagado); font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; }
+  .medidas b { font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .medidas .tem-erro b { color: var(--vermelho); }
+  .etapas { list-style: none; margin: .9rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: .3rem .9rem; font-size: .88rem; }
+  .etapas li { color: var(--apagado); }
+  .etapas li::before { content: "· "; }
+  .etapas li.feita { color: var(--verde); } .etapas li.feita::before { content: "✓ "; }
+  .etapas li.atual { color: var(--ambar); font-weight: 600; } .etapas li.atual::before { content: "▸ "; }
+  .etapas li.falhou { color: var(--vermelho); font-weight: 600; } .etapas li.falhou::before { content: "✕ "; }
+  .contadores { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
+  .contadores span { font-size: .82rem; padding: .15rem .6rem; border-radius: 6px; background: var(--neutro-fundo); color: var(--suave); }
+  .contadores b { color: var(--texto); }
+  .destino { display: none; margin-top: .7rem; font-size: .78rem; color: var(--apagado); overflow-wrap: anywhere; }
+  .terminal-titulo { display: flex; justify-content: space-between; margin: 1rem 0 .3rem; font-size: .75rem;
+                     color: var(--apagado); letter-spacing: .06em; text-transform: uppercase; }
+  .terminal { background: var(--fosso); color: #d8d0c4; border-radius: 8px; padding: .6rem .75rem; height: 13.5rem;
+              overflow-y: auto; font-size: .8rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+              scrollbar-color: #5a5048 transparent; }
+  .terminal .hora { color: #7d7268; }
+  .terminal .ok { color: #7fd08f; } .terminal .aviso { color: #e6b445; } .terminal .erro { color: #f08077; }
+  .terminal .vazio { color: #7d7268; }
+  h2 { font-size: .8rem; font-weight: 600; color: var(--apagado); letter-spacing: .08em; text-transform: uppercase; margin: 1.75rem 0 .5rem; }
+  .rolagem { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+  td { padding: .4rem .75rem .4rem 0; border-top: 1px solid var(--borda); vertical-align: top; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--suave); }
+  footer { padding: 0 1.25rem 1.5rem; color: var(--apagado); font-size: .78rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CORRIN</h1>
+  <span class="sub">coletas e processamentos do SEI, ao vivo</span>
+  <span class="espaco"></span>
+  <span id="resumo-rodando" class="selo">0 rodando</span>
+  <span id="resumo-atencao" class="selo" hidden></span>
+  <span id="relogio" class="mono">--:--:--</span>
+  <button id="botao-tv" type="button" aria-pressed="false">Modo TV</button>
+</header>
+<div id="queda" role="alert">Sem resposta do painel. O servidor parou? As coletas não dependem dele e seguem rodando.</div>
+<main>
+  <div id="cartoes"></div>
+  <h2>Rodadas recentes</h2>
+  <div class="rolagem"><table><tbody id="rodadas"><tr><td>Nenhuma rodada nas últimas 24 horas.</td></tr></tbody></table></div>
+</main>
+<footer>Só leitura: esta página lê os arquivos de log dos programas e não envia nada a eles. Login e escolhas continuam na janela de cada programa.</footer>
+
+<template id="molde">
+  <section class="cartao">
+    <div class="topo">
+      <div class="quem">
+        <p class="nome"><span data-c="nome"></span><span class="selo" data-c="status"></span></p>
+        <div class="papel" data-c="papel"></div>
+      </div>
+      <pre class="arte" data-c="arte" aria-hidden="true"></pre>
+    </div>
+    <div class="tarefa" data-c="tarefa"></div>
+    <span class="caixa" data-c="caixa"></span>
+    <div class="andamento" data-c="andamento">
+      <div class="numeros"><span class="feitos" data-c="feitos"></span><span class="de" data-c="de"></span><span class="pct" data-c="pct"></span></div>
+      <div class="barra"><div data-c="barra"></div></div>
+    </div>
+    <div class="medidas" data-c="medidas">
+      <div><small>Velocidade</small><b data-c="velocidade">-</b></div>
+      <div><small>Tempo</small><b data-c="tempo">-</b></div>
+      <div><small>Faltam</small><b data-c="falta">-</b></div>
+      <div data-c="erros-caixa"><small>Erros</small><b data-c="erros">0</b></div>
+    </div>
+    <ul class="etapas" data-c="etapas"></ul>
+    <div class="contadores" data-c="contadores"></div>
+    <div class="destino mono" data-c="destino"></div>
+    <div class="terminal-titulo"><span>Terminal · só leitura</span><span data-c="ultimo"></span></div>
+    <div class="terminal mono" data-c="terminal" tabindex="0" aria-label="Saída do programa, só leitura"></div>
+  </section>
+</template>
+
+<script>
+(() => {
+  const cartoes = new Map();
+  const $ = (id) => document.getElementById(id);
+  const VAZIO = "Nenhuma rodada nas últimas 24 horas.";
+
+  function criar(projeto) {
+    const no = $("molde").content.firstElementChild.cloneNode(true);
+    const c = { no, rodada: null, seq: 0, campo: {}, grudado: true };
+    no.querySelectorAll("[data-c]").forEach((el) => { c.campo[el.dataset.c] = el; });
+    // O terminal acompanha o fim da saída, a não ser que alguém tenha rolado para cima para ler.
+    const t = c.campo.terminal;
+    t.addEventListener("scroll", () => { c.grudado = t.scrollHeight - t.scrollTop - t.clientHeight < 40; });
+    $("cartoes").appendChild(no);
+    cartoes.set(projeto, c);
+    return c;
+  }
+
+  function texto(el, valor) { const v = valor == null ? "" : String(valor); if (el.textContent !== v) el.textContent = v; }
+
+  function desenhar(p) {
+    const c = cartoes.get(p.projeto) || criar(p.projeto);
+    const f = c.campo;
+    c.no.className = "cartao " + p.status;
+    texto(f.nome, p.nome); texto(f.papel, p.papel); texto(f.arte, p.arte);
+    f.status.className = "selo " + p.status; texto(f.status, p.status_texto);
+    texto(f.tarefa, p.tarefa || (p.rodada ? "" : VAZIO));
+
+    f.caixa.style.display = p.caixa ? "inline-block" : "none";
+    f.caixa.classList.toggle("fora", !!p.caixa_fora_da_padrao);
+    texto(f.caixa, p.caixa ? "Caixa: " + p.caixa + (p.caixa_fora_da_padrao ? "  ·  fora da padrão" : "") : "");
+
+    const temNumero = p.feitos != null;
+    f.andamento.style.display = temNumero ? "" : "none";
+    f.medidas.style.display = p.rodada ? "" : "none";
+    if (temNumero) {
+      texto(f.feitos, p.feitos_texto);
+      texto(f.de, (p.total != null ? "de " + p.total_texto + " " : "") + p.unidade);
+      texto(f.pct, p.pct != null ? p.pct.toFixed(1).replace(".", ",") + "%" : "");
+      f.barra.style.width = (p.pct != null ? Math.min(100, p.pct) : 0) + "%";
+    }
+    texto(f.velocidade, p.velocidade || "-"); texto(f.tempo, p.tempo || "-"); texto(f.falta, p.falta || "-");
+    texto(f.erros, p.erros || 0); f["erros-caixa"].classList.toggle("tem-erro", (p.erros || 0) > 0);
+
+    const etapas = (p.etapas || []).map((e) => e.situacao + "|" + e.nome).join("\n");
+    if (f.etapas.dataset.v !== etapas) {
+      f.etapas.dataset.v = etapas; f.etapas.replaceChildren();
+      (p.etapas || []).forEach((e) => { const li = document.createElement("li"); li.className = e.situacao; li.textContent = e.nome; f.etapas.appendChild(li); });
+    }
+    const cont = Object.entries(p.contadores || {}).map(([k, v]) => k + "|" + v).join("\n");
+    if (f.contadores.dataset.v !== cont) {
+      f.contadores.dataset.v = cont; f.contadores.replaceChildren();
+      Object.entries(p.contadores || {}).forEach(([k, v]) => {
+        const s = document.createElement("span"), b = document.createElement("b");
+        b.textContent = v; s.append(k + ": ", b); f.contadores.appendChild(s);
+      });
+    }
+    f.destino.style.display = p.destino ? "block" : "none";
+    texto(f.destino, p.destino ? "Salvando em " + p.destino : "");
+    texto(f.ultimo, p.ultimo ? "último sinal " + p.ultimo : "");
+
+    const t = f.terminal;
+    if (c.rodada !== (p.rodada || null)) { c.rodada = p.rodada || null; c.seq = 0; t.replaceChildren(); }
+    const novas = (p.linhas || []).filter((l) => l.seq > c.seq);
+    if (!p.linhas || !p.linhas.length) {
+      if (!t.firstChild) { const v = document.createElement("div"); v.className = "vazio"; v.textContent = "sem saída para mostrar"; t.appendChild(v); }
+    } else if (novas.length) {
+      if (t.firstChild && t.firstChild.className === "vazio") t.replaceChildren();
+      const noFim = c.grudado;
+      novas.forEach((l) => {
+        const linha = document.createElement("div"), hora = document.createElement("span");
+        hora.className = "hora"; hora.textContent = l.hora + " ";
+        linha.className = l.nivel; linha.append(hora, l.texto); t.appendChild(linha); c.seq = l.seq;
+      });
+      while (t.childElementCount > 300) t.firstChild.remove();
+      if (noFim) { t.scrollTop = t.scrollHeight; c.grudado = true; }
+    }
+  }
+
+  function historico(rodadas) {
+    const corpo = $("rodadas"), chave = JSON.stringify(rodadas);
+    if (corpo.dataset.v === chave) return;
+    corpo.dataset.v = chave; corpo.replaceChildren();
+    if (!rodadas.length) { const tr = corpo.insertRow(); tr.insertCell().textContent = VAZIO; return; }
+    rodadas.forEach((r) => {
+      const tr = corpo.insertRow();
+      const celula = (v, classe) => { const td = tr.insertCell(); td.textContent = v; if (classe) td.className = classe; return td; };
+      celula(r.inicio, "num mono"); celula(r.projeto); celula(r.tarefa);
+      const selo = document.createElement("span"); selo.className = "selo " + r.status; selo.textContent = r.status_texto;
+      tr.insertCell().appendChild(selo);
+      celula(r.andamento, "num"); celula(r.tempo, "num"); celula(r.erros ? r.erros + " erros" : "", "num");
+    });
+  }
+
+  let falhas = 0;
+  async function atualizar() {
+    try {
+      const resposta = await fetch("/api/estado", { cache: "no-store" });
+      if (!resposta.ok) throw new Error(resposta.status);
+      const e = await resposta.json();
+      falhas = 0; $("queda").style.display = "none";
+      texto($("relogio"), e.agora.slice(-8));
+      texto($("resumo-rodando"), e.rodando + " rodando");
+      $("resumo-rodando").className = "selo" + (e.rodando ? " rodando" : "");
+      $("resumo-atencao").hidden = !e.atencao;
+      $("resumo-atencao").className = "selo erro";
+      texto($("resumo-atencao"), e.atencao === 1 ? "1 pede atenção" : e.atencao + " pedem atenção");
+      e.projetos.forEach(desenhar);
+      historico(e.rodadas);
+      document.title = (e.atencao ? "(!) " : e.rodando ? "(" + e.rodando + ") " : "") + "Corrin · coletas do SEI";
+    } catch (erro) {
+      if (++falhas >= 3) $("queda").style.display = "block";
+    }
+  }
+
+  function modoTv(ligado) {
+    document.documentElement.classList.toggle("tv", ligado);
+    $("botao-tv").setAttribute("aria-pressed", String(ligado));
+    $("botao-tv").textContent = ligado ? "Sair do modo TV" : "Modo TV";
+    try { localStorage.setItem("corrin-tv", ligado ? "1" : ""); } catch (e) {}
+  }
+  let tv = false;
+  try { tv = localStorage.getItem("corrin-tv") === "1"; } catch (e) {}
+  modoTv(tv);
+  $("botao-tv").addEventListener("click", () => modoTv(!document.documentElement.classList.contains("tv")));
+
+  // Mudar o tamanho da janela muda as quebras de linha: quem estava no fim volta para o fim.
+  window.addEventListener("resize", () => {
+    cartoes.forEach((c) => { if (c.grudado) { const t = c.campo.terminal; t.scrollTop = t.scrollHeight; c.grudado = true; } });
+  });
+
+  atualizar();
+  setInterval(atualizar, 1000);
+})();
+</script>
+</body>
+</html>

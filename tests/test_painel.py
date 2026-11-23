@@ -1,0 +1,104 @@
+"""O caminho inteiro, sem rede: diário -> arquivo -> leitura -> retrato. Dados fictícios."""
+import json
+from datetime import datetime, timedelta
+
+from corrin.diario import Diario
+from corrin.estado import Estado, em_texto
+from corrin.fontes import Fonte
+
+T0 = datetime(2026, 11, 23, 10, 0, 0)
+
+
+def estado_de(eventos, agora):
+    e = Estado([{"projeto": "agamemnon", "nome": "Agamemnon", "papel": "", "arte": ""},
+                {"projeto": "omnius", "nome": "Omnius", "papel": "", "arte": ""}])
+    for ev in eventos:
+        e.aplicar({"_json": True, **ev})
+    return e.retrato(agora)
+
+
+def ev(segundos, texto, **campos):
+    return {"ts": (T0 + timedelta(seconds=segundos)).isoformat(), "projeto": "agamemnon", "rodada": "r1",
+            "texto": texto, **campos}
+
+
+def test_andamento_velocidade_e_previsao():
+    r = estado_de([
+        ev(0, "começou", estado="inicio", tarefa="Lista da caixa X", caixa="X", caixa_padrao="Auto de Infração",
+           unidade="processos", etapas=["Entrar", "Ler", "Gravar"], etapa=0),
+        ev(10, "página 1", etapa=1, feitos=100, total=1000),
+        ev(20, "página 2", etapa=1, feitos=300, total=1000),
+    ], agora=T0 + timedelta(seconds=25))
+    c = r["projetos"][0]
+    assert (c["status"], c["pct"], c["feitos_texto"], c["total_texto"]) == ("rodando", 30.0, "300", "1.000")
+    assert c["velocidade"] == "20 proc/s" and c["falta"] == "35 s"
+    assert c["caixa_fora_da_padrao"] is True
+    assert [e["situacao"] for e in c["etapas"]] == ["feita", "atual", "pendente"]
+    assert [l["texto"] for l in c["linhas"]] == ["começou", "página 1", "página 2"]
+    assert r["rodando"] == 1 and r["projetos"][1]["status"] == "parado"
+
+
+def test_fim_erro_e_sem_sinal():
+    base = [ev(0, "começou", estado="inicio", etapas=["A", "B"], etapa=0), ev(5, "meio", etapa=1, feitos=1, total=2)]
+    ok = estado_de(base + [ev(9, "pronto", estado="fim", nivel="ok", feitos=2, total=2)], T0 + timedelta(hours=1))
+    assert ok["projetos"][0]["status"] == "concluido" and ok["projetos"][0]["tempo"] == "9 s"
+    assert all(e["situacao"] == "feita" for e in ok["projetos"][0]["etapas"])
+
+    falhou = estado_de(base + [ev(9, "quebrou", estado="falhou", nivel="erro")], T0 + timedelta(seconds=10))
+    c = falhou["projetos"][0]
+    assert (c["status"], c["erros"], c["etapas"][1]["situacao"]) == ("erro", 1, "falhou")
+    assert falhou["atencao"] == 1
+
+    calado = estado_de(base, T0 + timedelta(minutes=10))
+    assert calado["projetos"][0]["status"] == "sem_sinal"
+    assert calado["projetos"][0]["status_texto"].startswith("sem sinal há")
+    paciente = estado_de([ev(0, "começou", estado="inicio", sem_sinal_apos=3600)], T0 + timedelta(minutes=10))
+    assert paciente["projetos"][0]["status"] == "rodando"
+
+
+def test_rodada_nova_toma_o_cartao_e_a_antiga_fica_no_historico():
+    r = estado_de([
+        ev(0, "primeira", estado="inicio", tarefa="T1"), ev(5, "fim", estado="fim"),
+        {**ev(60, "segunda", estado="inicio", tarefa="T2"), "rodada": "r2"},
+    ], T0 + timedelta(seconds=61))
+    assert r["projetos"][0]["tarefa"] == "T2"
+    assert [h["tarefa"] for h in r["rodadas"]] == ["T2", "T1"]
+
+
+def test_do_diario_ao_retrato(tmp_path, capsys):
+    d = Diario("agamemnon", tmp_path, tarefa="Lista", unidade="processos")
+    d.inicio("entrando")
+    d.diga("página 1", feitos=100, total=200, contadores={"novos": 3})
+    d.fim("pronto", feitos=200, total=200)
+    assert [l[9:] for l in capsys.readouterr().out.splitlines()] == ["entrando", "página 1", "pronto"]
+
+    fonte = Fonte("agamemnon", tmp_path)
+    eventos = fonte.novos()
+    assert [e["texto"] for e in eventos] == ["entrando", "página 1", "pronto"]
+    assert fonte.novos() == []   # nada novo desde a última leitura
+
+    e = Estado([{"projeto": "agamemnon", "nome": "Agamemnon", "papel": "", "arte": ""}])
+    for x in eventos:
+        e.aplicar(x)
+    c = e.retrato()["projetos"][0]
+    assert (c["status"], c["pct"], c["contadores"]) == ("concluido", 100.0, {"novos": "3"})
+    assert "CONCLUÍDO" in em_texto(e.retrato()) and "| " in em_texto(e.retrato())
+
+
+def test_linha_pela_metade_espera_e_texto_puro_vira_terminal(tmp_path):
+    arq = tmp_path / "eventos-2026-11-23.jsonl"
+    arq.write_bytes(json.dumps({"texto": "inteira", "rodada": "r"}).encode() + b"\n" + b'{"texto": "pela me')
+    fonte = Fonte("x", tmp_path)
+    assert [e["texto"] for e in fonte.novos()] == ["inteira"]
+    with arq.open("ab") as f:
+        f.write(b'tade", "rodada": "r"}\n')
+    assert [e["texto"] for e in fonte.novos()] == ["pela metade"]
+
+    (tmp_path / "saida.log").write_text("﻿10:15:00 Início: 3 processos\n10:15:02   ERRO sem JSON\n", encoding="utf-8")
+    texto = Fonte("patroclos", tmp_path, padrao="*.log").novos()
+    assert [(e["texto"], e.get("nivel")) for e in texto] == [("Início: 3 processos", None), ("ERRO sem JSON", "erro")]
+    e = Estado([])
+    for x in texto:
+        e.aplicar(x, agora=T0)
+    c = e.retrato(datetime.now() + timedelta(days=2))["projetos"][0]
+    assert c["status"] == "parado" and len(c["linhas"]) == 2   # texto puro nunca vira "sem sinal"

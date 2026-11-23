@@ -1,0 +1,224 @@
+"""O que o painel mostra, calculado a partir dos eventos.
+
+O servidor aplica cada evento aqui e entrega o retrato pronto, já com os textos em português.
+A página só desenha esse retrato, e `/estado.txt` é o mesmo retrato em texto: quem lê um vê
+exatamente o que o outro mostra.
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime
+
+LINHAS = 300          # linhas de terminal guardadas por rodada
+HISTORICO = 40        # rodadas guardadas para a lista do dia
+SEM_SINAL = 180       # segundos de silêncio até avisar, se a rodada não disser outro valor
+
+ROTULOS = {"rodando": "rodando", "concluido": "concluído", "erro": "parou com erro",
+           "sem_sinal": "sem sinal", "parado": "parado"}
+_CAMPOS = ("tarefa", "caixa", "caixa_padrao", "unidade", "feitos", "total", "erros", "etapas",
+           "etapa", "destino", "sem_sinal_apos", "estado")
+
+
+def milhar(n) -> str:
+    return f"{n:,}".replace(",", ".") if isinstance(n, int) else str(n)
+
+
+def duracao(segundos: float) -> str:
+    s = max(0, int(segundos))
+    if s >= 3600:
+        return f"{s // 3600}h{s % 3600 // 60:02d}"
+    return f"{s // 60} min {s % 60:02d} s" if s >= 60 else f"{s} s"
+
+
+def _hora(texto: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(texto) if texto else None
+    except ValueError:
+        return None
+
+
+@dataclass
+class Rodada:
+    projeto: str
+    id: str
+    inicio: datetime
+    ultimo: datetime
+    estruturada: bool = False   # veio algum evento em JSON (e não só linhas de texto)
+    campos: dict = field(default_factory=dict)
+    contadores: dict = field(default_factory=dict)
+    linhas: deque = field(default_factory=lambda: deque(maxlen=LINHAS))
+    erros_vistos: int = 0
+    primeiro_ponto: tuple[datetime, float] | None = None   # (hora, feitos) do primeiro andamento
+    ultimo_ponto: tuple[datetime, float] | None = None
+
+    def aplicar(self, ev: dict, seq: int, quando: datetime) -> None:
+        self.ultimo = max(self.ultimo, quando)
+        self.estruturada = self.estruturada or bool(ev.get("_json"))
+        for campo in _CAMPOS:
+            if ev.get(campo) is not None:
+                self.campos[campo] = ev[campo]
+        if isinstance(ev.get("contadores"), dict):
+            self.contadores.update(ev["contadores"])
+        nivel = ev.get("nivel") if ev.get("nivel") in ("ok", "aviso", "erro") else "info"
+        if nivel == "erro":
+            self.erros_vistos += 1
+        if isinstance(ev.get("feitos"), (int, float)):
+            ponto = (quando, float(ev["feitos"]))
+            self.primeiro_ponto = self.primeiro_ponto or ponto
+            self.ultimo_ponto = ponto
+        texto = str(ev.get("texto") or "").rstrip()
+        if texto:
+            self.linhas.append({"seq": seq, "hora": f"{quando:%H:%M:%S}", "texto": texto, "nivel": nivel})
+
+    # -- leitura ---------------------------------------------------------------
+
+    def status(self, agora: datetime) -> str:
+        estado = self.campos.get("estado")
+        if estado == "fim":
+            return "concluido"
+        if estado == "falhou":
+            return "erro"
+        silencio = (agora - self.ultimo).total_seconds()
+        if silencio <= float(self.campos.get("sem_sinal_apos") or SEM_SINAL):
+            return "rodando"
+        # Só quem avisou que começou pode ser cobrado por não avisar que terminou.
+        return "sem_sinal" if self.estruturada else "parado"
+
+    def velocidade(self) -> float | None:
+        """Itens por segundo, entre o primeiro e o último andamento."""
+        if not self.primeiro_ponto or not self.ultimo_ponto:
+            return None
+        (t0, f0), (t1, f1) = self.primeiro_ponto, self.ultimo_ponto
+        tempo = (t1 - t0).total_seconds()
+        return (f1 - f0) / tempo if tempo > 0 and f1 > f0 else None
+
+    def retrato(self, agora: datetime) -> dict:
+        c, status = self.campos, self.status(agora)
+        unidade = c.get("unidade") or "itens"
+        feitos, total = c.get("feitos"), c.get("total")
+        erros = c["erros"] if isinstance(c.get("erros"), int) else self.erros_vistos
+        vel = self.velocidade()
+        fim = self.ultimo if status != "rodando" else agora
+        velocidade = falta = None
+        if vel:
+            velocidade = f"{vel:.0f} {unidade[:4]}/s" if vel >= 1 else f"{vel * 60:.1f} {unidade[:4]}/min"
+            if status == "rodando" and isinstance(total, (int, float)) and total > (feitos or 0):
+                falta = duracao((total - feitos) / vel)
+        silencio = (agora - self.ultimo).total_seconds()
+        rotulo = ROTULOS[status] + (f" há {duracao(silencio)}" if status == "sem_sinal" else "")
+
+        etapas = []
+        nomes = c.get("etapas") if isinstance(c.get("etapas"), list) else []
+        atual = c.get("etapa") if isinstance(c.get("etapa"), int) else -1
+        for i, nome in enumerate(nomes):
+            if status == "concluido" or i < atual:
+                situacao = "feita"
+            elif i == atual:
+                situacao = "falhou" if status == "erro" else "atual"
+            else:
+                situacao = "pendente"
+            etapas.append({"nome": str(nome), "situacao": situacao})
+
+        tem_total = isinstance(total, (int, float)) and total > 0 and isinstance(feitos, (int, float))
+        return {
+            "rodada": self.id, "status": status, "status_texto": rotulo,
+            "tarefa": c.get("tarefa") or "", "caixa": c.get("caixa"),
+            "caixa_fora_da_padrao": bool(c.get("caixa") and c.get("caixa_padrao") and c["caixa"] != c["caixa_padrao"]),
+            "caixa_padrao": c.get("caixa_padrao"), "unidade": unidade,
+            "feitos": feitos, "total": total,
+            "feitos_texto": milhar(feitos) if feitos is not None else None,
+            "total_texto": milhar(total) if total is not None else None,
+            "pct": round(100 * feitos / total, 1) if tem_total else None,
+            "erros": erros, "velocidade": velocidade, "falta": falta,
+            "tempo": duracao((fim - self.inicio).total_seconds()),
+            "inicio": f"{self.inicio:%H:%M}", "ultimo": f"{self.ultimo:%H:%M:%S}",
+            "etapas": etapas, "contadores": {str(k): milhar(v) for k, v in self.contadores.items()},
+            "destino": c.get("destino"), "linhas": list(self.linhas),
+        }
+
+
+class Estado:
+    """Todas as rodadas conhecidas, por projeto. Quem chama cuida da trava entre threads."""
+
+    def __init__(self, projetos: list[dict]):
+        # projetos: [{"projeto", "nome", "papel", "arte"}], na ordem dos cartões
+        self.projetos = {p["projeto"]: p for p in projetos}
+        self.rodadas: dict[tuple[str, str], Rodada] = {}
+        self.seq = 0
+
+    def aplicar(self, ev: dict, agora: datetime | None = None) -> None:
+        projeto = str(ev.get("projeto") or "")
+        if not projeto:
+            return
+        if projeto not in self.projetos:   # programa novo, que o painel ainda não conhecia
+            self.projetos[projeto] = {"projeto": projeto, "nome": projeto.capitalize(), "papel": "", "arte": ""}
+        quando = _hora(ev.get("ts")) or agora or datetime.now()
+        chave = (projeto, str(ev.get("rodada") or "sem-rodada"))
+        rodada = self.rodadas.get(chave)
+        if rodada is None:
+            rodada = self.rodadas[chave] = Rodada(projeto=projeto, id=chave[1], inicio=quando, ultimo=quando)
+            if len(self.rodadas) > HISTORICO:
+                mais_antiga = min(self.rodadas, key=lambda k: self.rodadas[k].ultimo)
+                del self.rodadas[mais_antiga]
+        self.seq += 1
+        rodada.aplicar(ev, self.seq, quando)
+
+    def retrato(self, agora: datetime | None = None) -> dict:
+        agora = agora or datetime.now()
+        cartoes = []
+        for chave, info in self.projetos.items():
+            suas = [r for r in self.rodadas.values() if r.projeto == chave]
+            cartao = {"projeto": chave, "nome": info.get("nome") or chave, "papel": info.get("papel") or "",
+                      "arte": info.get("arte") or ""}
+            if suas:
+                cartao.update(max(suas, key=lambda r: r.ultimo).retrato(agora))
+            else:
+                cartao.update({"status": "parado", "status_texto": "parado", "tarefa": "", "linhas": [],
+                               "etapas": [], "contadores": {}})
+            cartoes.append(cartao)
+        historico = []
+        for r in sorted(self.rodadas.values(), key=lambda r: r.inicio, reverse=True):
+            ret = r.retrato(agora)
+            andamento = (f"{ret['feitos_texto']} de {ret['total_texto']}" if ret["total"] is not None and ret["feitos"] is not None
+                         else ret["feitos_texto"] or "")
+            historico.append({"projeto": self.projetos[r.projeto].get("nome") or r.projeto, "tarefa": ret["tarefa"] or "(sem nome)",
+                              "inicio": f"{r.inicio:%d/%m %H:%M}", "tempo": ret["tempo"], "status": ret["status"],
+                              "status_texto": ret["status_texto"], "andamento": andamento, "erros": ret["erros"]})
+        return {"agora": f"{agora:%d/%m/%Y %H:%M:%S}", "seq": self.seq,
+                "rodando": sum(1 for c in cartoes if c["status"] == "rodando"),
+                "atencao": sum(1 for c in cartoes if c["status"] in ("erro", "sem_sinal")),
+                "projetos": cartoes, "rodadas": historico}
+
+
+def em_texto(retrato: dict, linhas: int = 12) -> str:
+    """O mesmo retrato da página, em texto puro (para ler num terminal ou por um agente)."""
+    saida = [f"PAINEL DO SEI · {retrato['agora']} · {retrato['rodando']} rodando · {retrato['atencao']} pedindo atenção", ""]
+    for c in retrato["projetos"]:
+        saida.append(f"== {c['nome']} · {c['status_texto'].upper()}" + (f" · {c['tarefa']}" if c["tarefa"] else ""))
+        if c.get("caixa"):
+            saida.append(f"   caixa: {c['caixa']}" + (f"  (FORA DA PADRÃO: {c['caixa_padrao']})" if c.get("caixa_fora_da_padrao") else ""))
+        if c.get("feitos") is not None:
+            partes = [f"{c['feitos_texto']}" + (f" de {c['total_texto']}" if c.get("total") is not None else "") + f" {c['unidade']}"]
+            if c.get("pct") is not None:
+                partes.append(f"{c['pct']}%")
+            partes += [x for x in (c.get("velocidade"), f"faltam {c['falta']}" if c.get("falta") else None) if x]
+            saida.append("   andamento: " + " · ".join(partes))
+        if c.get("rodada"):
+            saida.append(f"   tempo: {c['tempo']} · erros: {c['erros']} · último sinal: {c['ultimo']}")
+        if c.get("etapas"):
+            marca = {"feita": "[x]", "atual": "[>]", "pendente": "[ ]", "falhou": "[!]"}
+            saida.append("   etapas: " + "  ".join(f"{marca[e['situacao']]} {e['nome']}" for e in c["etapas"]))
+        if c.get("contadores"):
+            saida.append("   contadores: " + " · ".join(f"{k}: {v}" for k, v in c["contadores"].items()))
+        if c.get("destino"):
+            saida.append(f"   salvando em: {c['destino']}")
+        for l in c["linhas"][-linhas:]:
+            saida.append(f"   | {l['hora']} {'[' + l['nivel'].upper() + '] ' if l['nivel'] in ('erro', 'aviso') else ''}{l['texto']}")
+        saida.append("")
+    if retrato["rodadas"]:
+        saida.append("RODADAS RECENTES")
+        for r in retrato["rodadas"][:15]:
+            saida.append(f"   {r['inicio']} · {r['projeto']} · {r['tarefa']} · {r['status_texto']} · {r['andamento']} · {r['tempo']}"
+                         + (f" · {r['erros']} erros" if r["erros"] else ""))
+    return "\n".join(saida) + "\n"

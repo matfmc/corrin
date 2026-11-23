@@ -1,0 +1,8 @@
+# simulação e logs locais
+demo/
+logs/
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

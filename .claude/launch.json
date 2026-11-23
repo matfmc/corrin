@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "corrin-demo",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "corrin", "--demo", "--porta", "8766"],
+      "port": 8766
+    },
+    {
+      "name": "corrin",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "corrin"],
+      "port": 8765
+    }
+  ]
+}
