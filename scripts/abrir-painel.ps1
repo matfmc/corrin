@@ -11,7 +11,12 @@ $raiz = Split-Path -Parent $PSScriptRoot
 if (-not $NestaJanela) {
     $argumentos = @('-NoExit', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-NestaJanela')
     if ($Demo) { $argumentos += '-Demo' }
-    Start-Process powershell.exe -ArgumentList $argumentos -WorkingDirectory $raiz
+    # Abre como aba do Windows Terminal (na janela dele que ja estiver aberta); sem ele, janela comum.
+    if (Get-Command wt.exe -ErrorAction SilentlyContinue) {
+        Start-Process wt.exe -ArgumentList (@('-w', '0', 'new-tab', '-d', "`"$raiz`"", 'powershell.exe') + $argumentos)
+    } else {
+        Start-Process powershell.exe -ArgumentList $argumentos -WorkingDirectory $raiz
+    }
     return
 }
 
