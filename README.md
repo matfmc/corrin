@@ -59,6 +59,10 @@ trabalho, onde está salvando e um **terminal embutido** com as mesmas linhas da
 comando. Embaixo, as rodadas das últimas 24 horas. O botão "Modo TV" aumenta tudo, para
 uma tela vista de longe.
 
+Enquanto a rodada anda, o cartão mostra também uma linha por sessão, com o que cada uma faz
+naquele momento, e o ritmo dos totais que o programa informa (documentos/s, MB/s): o dos
+últimos 30 segundos durante a rodada e a média quando ela para.
+
 A faixa **Motor** mostra a configuração do Omnius, só para leitura:
 
 - **Configuração geral:** o que vale quando nada é pedido (endereço do SEI, caixa, pausa entre
